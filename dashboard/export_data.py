@@ -2,6 +2,8 @@
 Export all dashboard query results to dashboard/data/*.csv.
 Run once so the dashboard can work without a live DB (e.g. Streamlit Cloud).
 
+Requires DB_URL (reads the live database only; fails instead of reusing existing CSVs).
+
 Usage: python dashboard/export_data.py
 """
 
@@ -10,6 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import queries as q
+
+# Never write stale CSVs: no CSV fallback, fail loudly if DB_URL is missing or a query fails.
+q.STRICT = True
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DATA_DIR.mkdir(exist_ok=True)

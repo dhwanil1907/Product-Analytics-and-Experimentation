@@ -38,7 +38,12 @@ BAND_LABELS = {
     "over_500": "> $500",
 }
 BAND_ORDER = ["under_50", "50_to_200", "200_to_500", "over_500"]
+# Postgres EXTRACT(DOW): 0 = Sunday, computed in UTC.
 DOW_LABELS = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
+DOW_ORDER = [1, 2, 3, 4, 5, 6, 0]  # Mon..Sun for display
+
+# Filled at the end of the script, once every query has run (or been served from cache).
+banner = st.container()
 
 # ---------------------------------------------------------------------------
 # Tabs
@@ -55,7 +60,7 @@ tab_overview, tab_how, tab_funnel, tab_cohorts, tab_retention, tab_revenue = st.
 
 with tab_overview:
     st.title("E-Commerce Product Analytics")
-    st.caption("Kaggle dataset · Sep 2020 – Feb 2021 · 885K events · PostgreSQL + Python")
+    st.caption("Kaggle dataset · Sep 2020 – Feb 2021 · 885K raw events · PostgreSQL + Python")
 
     ov = q.get_overview().iloc[0]
     funnel = q.get_funnel_overall().iloc[0]
@@ -73,18 +78,33 @@ with tab_overview:
     st.markdown("### Conversion Funnel at a Glance")
     ca, cb, cc, cd = st.columns(4)
     ca.metric("View → Cart", f"{float(funnel['view_to_cart_pct'])}%")
-    cb.metric("Cart → Purchase", f"{float(funnel['cart_to_purchase_pct'])}%")
-    cc.metric("Overall CVR (Conversion Rate)", f"{float(funnel['overall_conversion_pct'])}%")
+    cb.metric(
+        "Cart → Purchase", f"{float(funnel['cart_to_purchase_pct'])}%",
+        help="Buyers who also added to cart / users who added to cart.",
+    )
+    cc.metric(
+        "Overall CVR (Conversion Rate)", f"{float(funnel['overall_conversion_pct'])}%",
+        help="Purchasers / viewers (users who viewed a product).",
+    )
     cd.metric("Unique Buyers", f"{int(funnel['purchasers']):,}")
 
     st.divider()
     st.markdown("### Key Insight")
+    band_ins = q.get_funnel_by_price_band().set_index("price_band")
+    cp_hi = band_ins.loc["under_50", "cart_to_purchase_pct"] if "under_50" in band_ins.index else None
+    cp_lo = band_ins.loc["over_500", "cart_to_purchase_pct"] if "over_500" in band_ins.index else None
+    never_cart = 100 - float(funnel["view_to_cart_pct"])
+    price_txt = (
+        f" Cart → purchase falls as price rises ({cp_hi}% in the cheapest band to {cp_lo}% in the "
+        "most expensive; the $200–$500 and > $500 bands are within noise of each other)."
+        if cp_hi is not None and cp_lo is not None else ""
+    )
     st.info(
-        "**The leakage is at browse-to-cart, not cart-to-checkout.** "
-        "57.7% of users who add to cart convert — that's strong. "
-        "But 90.9% of viewers never add anything to cart. "
-        "The $200–$500 band has the highest browse intent (14.3% view→cart) "
-        "yet the lowest cart-close rate (49.7%), pointing to price friction as the barrier."
+        f"**The biggest drop is view → cart.** {never_cart:.1f}% of viewers never add anything to "
+        f"cart. Of users who do, {float(funnel['cart_to_purchase_pct'])}% go on to buy "
+        f"(buyers who also carted; counting every buyer, "
+        f"{float(funnel['cart_to_purchase_unnested_pct'])}%, shown for transparency)."
+        f"{price_txt} Why this happens is a hypothesis to test, not something this data shows."
     )
 
 
@@ -182,14 +202,18 @@ with tab_how:
          "Runs 7 automated checks: null counts per column, exact duplicates, near-duplicates within 1 second, "
          "sessions spanning midnight, price anomalies (zero / negative), event type distribution, date range."),
         ("3. Build Star Schema", "etl/build_dims.py",
-         "Deduplicates 837 extra rows, then builds `dim_users` (407K), `dim_products` (53K), "
-         "`fct_sessions` (490K), and the analysis-ready `fct_events` (884K)."),
+         "Removes 831 duplicate rows and 165 rows with no session id (996 rows, 885,129 → 884,133), "
+         "then builds `dim_users` (407K), `dim_products` (53K), "
+         "`fct_sessions` (490K), and the analysis-ready `fct_events` (884K). "
+         "Timestamps are handled in UTC."),
         ("4. Analyse", "sql/02–05_*.sql",
          "Four SQL files: **02** funnel by price band / brand / day of week · "
          "**03** weekly cohort D7/D30/D60 · **04** repeat purchase rates · "
-         "**05** ARPU / AOV / Pareto revenue quintiles."),
+         "**05** revenue per buyer / avg item price / revenue quintiles. "
+         "Weekdays and cohort weeks are computed in UTC (weekday 0 = Sunday)."),
         ("5. Visualise", "dashboard/app.py",
-         "This Streamlit app — queries the star schema live and renders everything as interactive charts."),
+         "This Streamlit app — reads Postgres when `DB_URL` is set, otherwise the saved CSV exports in "
+         "`dashboard/data/` (see the banner at the top), and renders everything as interactive charts."),
     ]
     for title, file, desc in steps:
         with st.expander(f"**{title}** — `{file}`"):
@@ -215,6 +239,12 @@ with tab_funnel:
     ))
     fig_f.update_layout(margin=dict(t=20, b=20), height=300)
     st.plotly_chart(fig_f, use_container_width=True)
+    st.caption(
+        "The funnel is user-level over the whole period and is not time-ordered: a user counts at a "
+        "stage if they ever did that action. Cart → purchase counts only buyers who also added to "
+        f"cart ({int(row['purchasers_from_cart']):,} of {int(row['purchasers']):,} buyers), "
+        f"so it is {row['cart_to_purchase_pct']}% rather than {row['cart_to_purchase_unnested_pct']}%."
+    )
 
     st.divider()
     st.markdown("### By Price Band")
@@ -252,15 +282,20 @@ with tab_funnel:
         st.plotly_chart(fig_cp, use_container_width=True)
 
     st.caption(
-        "The $200–$500 band attracts the most intentional browsers (highest view→cart rate) "
-        "but closes at the lowest rate — price friction is the likely barrier."
+        "Cart → purchase (buyers who also carted) falls as price rises: "
+        f"{band_df['cart_to_purchase_pct'].iloc[0]}% in {band_df['label'].iloc[0]} down to "
+        f"{band_df['cart_to_purchase_pct'].iloc[-1]}% in {band_df['label'].iloc[-1]}. "
+        "The $200–$500 and > $500 bands are close and within noise of each other. "
+        "Price is not shown to be the cause."
     )
 
     st.divider()
     st.markdown("### By Day of Week")
     dow_df = q.get_funnel_by_dow().copy()
     dow_df["day"] = dow_df["dow"].map(DOW_LABELS)
-    dow_df["day"] = pd.Categorical(dow_df["day"], categories=list(DOW_LABELS.values()), ordered=True)
+    dow_df["day"] = pd.Categorical(
+        dow_df["day"], categories=[DOW_LABELS[d] for d in DOW_ORDER], ordered=True
+    )
     dow_df = dow_df.sort_values("day")
 
     fig_dow = px.line(
@@ -270,7 +305,17 @@ with tab_funnel:
     )
     fig_dow.update_layout(height=300)
     st.plotly_chart(fig_dow, use_container_width=True)
-    st.caption("Midweek (Tue–Thu) converts ~0.3 percentage points better than weekends.")
+    mid = dow_df[dow_df["dow"].isin([2, 3, 4])]
+    wkend = dow_df[dow_df["dow"].isin([6, 0])]
+    diff_pp = (
+        100 * mid["purchasers"].sum() / mid["viewers"].sum()
+        - 100 * wkend["purchasers"].sum() / wkend["viewers"].sum()
+    )
+    st.caption(
+        f"Pooled Tue–Thu view → purchase is {diff_pp:.2f} percentage points higher than Sat–Sun. "
+        "That is a small difference, and its uncertainty is understated because the same users "
+        "repeat across days. Days are in UTC."
+    )
 
 
 # ===========================================================================
@@ -278,19 +323,20 @@ with tab_funnel:
 # ===========================================================================
 
 with tab_cohorts:
-    st.title("Weekly Cohort Retention")
+    st.title("Weekly Cohorts: Purchase After First Visit")
     st.markdown(
         "Each cohort = users who first appeared in a given week. "
-        "Retention = share who made a **purchase** within D7 / D30 / D60 of first appearance."
+        "The rate is the share who **made a purchase on day 1–N after their first visit** "
+        "(N = 7, 30 or 60). This is not retention and not repeat purchase."
     )
 
     cohorts_df = q.get_cohorts().copy()
     cohorts_df["cohort_week"] = pd.to_datetime(cohorts_df["cohort_week"]).dt.strftime("%Y-%m-%d")
 
-    st.markdown("### Retention Heatmap")
+    st.markdown("### Purchase on Day 1–N Heatmap")
     heat_df = cohorts_df.rename(columns={
-        "d7_rate_pct": "7-Day", "d30_rate_pct": "30-Day", "d60_rate_pct": "60-Day"
-    }).set_index("cohort_week")[["7-Day", "30-Day", "60-Day"]].T
+        "d7_rate_pct": "Day 1-7", "d30_rate_pct": "Day 1-30", "d60_rate_pct": "Day 1-60"
+    }).set_index("cohort_week")[["Day 1-7", "Day 1-30", "Day 1-60"]].T
 
     fig_heat = px.imshow(
         heat_df,
@@ -299,6 +345,8 @@ with tab_cohorts:
         aspect="auto",
         text_auto=".2f",
     )
+    # Incomplete (NaN) cells stay blank in both the fill and the text.
+    fig_heat.update_traces(hoverongaps=False)
     fig_heat.update_layout(height=260)
     st.plotly_chart(fig_heat, use_container_width=True)
 
@@ -311,17 +359,23 @@ with tab_cohorts:
         "returned_d60", "d60_rate_pct",
     ]].rename(columns={
         "cohort_week": "Cohort Week", "cohort_size": "Size",
-        "returned_d7": "Back in 7d", "d7_rate_pct": "7-Day %",
-        "returned_d30": "Back in 30d", "d30_rate_pct": "30-Day %",
-        "returned_d60": "Back in 60d", "d60_rate_pct": "60-Day %",
+        "returned_d7": "Bought day 1-7", "d7_rate_pct": "Day 1-7 %",
+        "returned_d30": "Bought day 1-30", "d30_rate_pct": "Day 1-30 %",
+        "returned_d60": "Bought day 1-60", "d60_rate_pct": "Day 1-60 %",
     })
+    rate_cols = ["Day 1-7 %", "Day 1-30 %", "Day 1-60 %"]
     st.dataframe(
-        display_df.style.background_gradient(subset=["7-Day %", "30-Day %", "60-Day %"], cmap="Blues"),
+        display_df.style
+        .background_gradient(subset=rate_cols, cmap="Blues")
+        .format("{:.2f}", subset=rate_cols, na_rep="–"),
         use_container_width=True, hide_index=True,
     )
+    n_incomplete = int((~cohorts_df["d60_complete"].astype(bool)).sum())
     st.caption(
-        "All cohorts fully observable through D60. "
-        "Absolute rates < 1.5% — typical for a broad catalogue with no loyalty programme."
+        "A rate is blank (–) when the cohort cannot be observed for the full window. "
+        f"{n_incomplete} of {len(cohorts_df)} cohorts are incomplete for day 1-60. "
+        "Most of these purchasers are first-time buyers: 2,546 of 3,771 day 1-60 purchasers "
+        "(68%) made their first-ever purchase on that later day."
     )
 
 
@@ -336,13 +390,13 @@ with tab_retention:
 
     st.markdown("### Buyer Activity After First Purchase")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("First-Time Buyers", f"{int(activity['first_time_buyers']):,}")
-    c2.metric("Active within 7 Days", f"{float(activity['active_d7_pct'])}%")
-    c3.metric("Active within 30 Days", f"{float(activity['active_d30_pct'])}%")
-    c4.metric("Active within 60 Days", f"{float(activity['active_d60_pct'])}%")
+    c1.metric("Buyers with a full 60-day window", f"{int(activity['first_time_buyers']):,}")
+    c2.metric("Return visit (new session) within 7 days", f"{float(activity['active_d7_pct'])}%")
+    c3.metric("Return visit (new session) within 30 days", f"{float(activity['active_d30_pct'])}%")
+    c4.metric("Return visit (new session) within 60 days", f"{float(activity['active_d60_pct'])}%")
 
     st.divider()
-    st.markdown("### Repeat Purchase Rate by First-Purchase Price Band")
+    st.markdown("### Repeat purchase (new session) within 60 days, by first-purchase price band")
 
     repeat_df = q.get_repeat_rates().copy()
     repeat_df["label"] = repeat_df["first_purchase_band"].map(BAND_LABELS).fillna(
@@ -354,27 +408,33 @@ with tab_retention:
         fig_r = px.bar(
             repeat_df, x="label", y="repeat_rate_pct",
             color="label", color_discrete_sequence=PALETTE,
-            labels={"label": "First Purchase Band", "repeat_rate_pct": "Repeat Rate (%)"},
+            labels={"label": "First Purchase Band", "repeat_rate_pct": "Repeat purchase within 60d (%)"},
             text="repeat_rate_pct",
         )
         fig_r.update_traces(texttemplate="%{text}%", textposition="outside")
-        fig_r.update_layout(showlegend=False, height=360, yaxis=dict(range=[0, 45]))
+        fig_r.update_layout(showlegend=False, height=360, yaxis=dict(range=[0, float(repeat_df["repeat_rate_pct"].max()) * 1.25]))
         st.plotly_chart(fig_r, use_container_width=True)
 
     with col2:
         st.dataframe(
             repeat_df[["label", "first_time_buyers", "returned_buyers", "repeat_rate_pct"]].rename(
                 columns={
-                    "label": "Band", "first_time_buyers": "1st-time",
-                    "returned_buyers": "Returned", "repeat_rate_pct": "Rate %",
+                    "label": "Band", "first_time_buyers": "Buyers (n)",
+                    "returned_buyers": "Repeated", "repeat_rate_pct": "Rate %",
                 }
             ),
             use_container_width=True, hide_index=True,
         )
 
+    top = repeat_df.sort_values("repeat_rate_pct", ascending=False)
+    hi, lo = top.iloc[0], top.iloc[-1]
+    small = repeat_df.sort_values("first_time_buyers").iloc[0]
     st.caption(
-        "Mid-price first buyers ($50–$500) return at 36–37%. "
-        "Bargain buyers (< $50) have the lowest repeat rate at 31.4%."
+        f"Base: buyers with a full 60-day window after their first purchase. "
+        f"Highest repeat rate: {hi['label']} ({hi['repeat_rate_pct']}%, n={int(hi['first_time_buyers']):,}); "
+        f"lowest: {lo['label']} ({lo['repeat_rate_pct']}%, n={int(lo['first_time_buyers']):,}). "
+        f"{small['label']} has few buyers (n={int(small['first_time_buyers']):,}), "
+        "so its rate is imprecise."
     )
 
 
@@ -385,17 +445,20 @@ with tab_retention:
 with tab_revenue:
     st.title("Revenue Segmentation")
 
-    st.markdown("### ARPU & AOV by Price Band")
-    st.caption("ARPU = Average Revenue per User (total spend ÷ buyers) · AOV = Average Order Value (total spend ÷ orders)")
+    st.markdown("### Revenue per Buyer & Avg Item Price by Price Band")
+    st.caption(
+        "Revenue per buyer = total spend ÷ buyers in the band (non-buyers excluded) · "
+        "Avg item price = revenue ÷ purchase events (each event is one item, not one order)"
+    )
     arpu_df = q.get_arpu_by_band().copy()
     arpu_df["label"] = arpu_df["price_band"].map(BAND_LABELS).fillna(arpu_df["price_band"])
 
     col1, col2 = st.columns(2)
     with col1:
         fig_arpu = px.bar(
-            arpu_df, x="label", y="revenue_per_buyer", title="ARPU — Avg. Revenue per User",
+            arpu_df, x="label", y="revenue_per_buyer", title="Revenue per buyer",
             color="label", color_discrete_sequence=PALETTE,
-            labels={"label": "Price Band", "revenue_per_buyer": "ARPU ($)"}, text="revenue_per_buyer",
+            labels={"label": "Price Band", "revenue_per_buyer": "Revenue per buyer ($)"}, text="revenue_per_buyer",
         )
         fig_arpu.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
         fig_arpu.update_layout(showlegend=False, height=340)
@@ -403,16 +466,16 @@ with tab_revenue:
 
     with col2:
         fig_aov = px.bar(
-            arpu_df, x="label", y="avg_item_price", title="AOV — Avg. Order Value",
+            arpu_df, x="label", y="avg_item_price", title="Avg item price",
             color="label", color_discrete_sequence=PALETTE,
-            labels={"label": "Price Band", "avg_item_price": "AOV ($)"}, text="avg_item_price",
+            labels={"label": "Price Band", "avg_item_price": "Avg item price ($)"}, text="avg_item_price",
         )
         fig_aov.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
         fig_aov.update_layout(showlegend=False, height=340)
         st.plotly_chart(fig_aov, use_container_width=True)
 
     st.divider()
-    st.markdown("### Avg. Revenue per User by Product Category")
+    st.markdown("### Revenue per Buyer by Product Category")
     cat_df = q.get_arpu_by_category().copy()
     cat_df = cat_df[cat_df["category"] != "(no category)"].head(10)
 
@@ -420,12 +483,19 @@ with tab_revenue:
         cat_df.sort_values("revenue_per_buyer", ascending=True),
         x="revenue_per_buyer", y="category", orientation="h",
         color="total_revenue", color_continuous_scale="Blues",
-        labels={"revenue_per_buyer": "ARPU ($)", "category": "Category", "total_revenue": "Revenue ($)"},
+        labels={"revenue_per_buyer": "Revenue per buyer ($)", "category": "Category", "total_revenue": "Revenue ($)"},
         text="revenue_per_buyer",
     )
     fig_cat.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
     fig_cat.update_layout(height=380)
     st.plotly_chart(fig_cat, use_container_width=True)
+    all_cat = q.get_arpu_by_category()
+    comp = all_cat[all_cat["category"] == "computers"]["total_revenue"].sum()
+    comp_share = 100 * comp / all_cat["total_revenue"].sum()
+    st.caption(
+        f"One category (computers) provides most of the revenue: {comp_share:.1f}% of total "
+        "revenue across all categories."
+    )
 
     st.divider()
     st.markdown("### Revenue Concentration — Who Drives the Most Spend?")
@@ -456,4 +526,27 @@ with tab_revenue:
             ),
             use_container_width=True, hide_index=True,
         )
-        st.info("Top 20% of buyers drive **67.8%** of total revenue.")
+        top_share = float(quint_df.loc[quint_df["quintile"] == 1, "revenue_pct"].iloc[0])
+        st.info(f"Top 20% of buyers drive **{top_share:.1f}%** of total revenue.")
+
+
+# ===========================================================================
+# DATA SOURCE BANNER (rendered at the top via the container created above)
+# ===========================================================================
+
+_sources, _failures = q.data_status()
+with banner:
+    if _failures:
+        details = "; ".join(f"{name}: {msg}" for name, msg in sorted(_failures.items()))
+        st.warning(
+            f"Database query failed for {len(_failures)} query(ies), using saved CSV exports instead. "
+            f"{details}"
+        )
+    if "csv" in _sources:
+        st.info(
+            "This dashboard is showing saved sample exports from `dashboard/data/` (generated from "
+            "the full pipeline, 2020-09-24 to 2021-02-28 data, regenerated with "
+            "`dashboard/export_data.py`). No live database is connected."
+        )
+    elif "db" in _sources:
+        st.caption("Data source: live PostgreSQL database.")

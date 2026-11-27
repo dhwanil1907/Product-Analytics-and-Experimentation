@@ -28,15 +28,37 @@ def _run(sql: str) -> pd.DataFrame:
         return pd.read_sql(sql, conn)
 
 
+# Which sources served data in this process ("db" / "csv"), and which DB queries failed.
+# Module-level so the banner still works when st.cache_data skips _load on a cache hit.
+_SOURCES: set[str] = set()
+_FAILURES: dict[str, str] = {}
+
+# When True (set by export_data.py) there is no CSV fallback: errors propagate.
+STRICT = False
+
+
+def data_status() -> tuple[set[str], dict[str, str]]:
+    """Return (sources used so far, {query name: error message} for failed DB queries)."""
+    return set(_SOURCES), dict(_FAILURES)
+
+
 def _load(name: str, sql: str) -> pd.DataFrame:
-    """Try DB first, fall back to CSV."""
+    """Try DB first, fall back to CSV (never in STRICT mode)."""
+    if STRICT and not os.getenv("DB_URL"):
+        raise RuntimeError("DB_URL is not set; refusing to fall back to CSV in strict mode.")
     if os.getenv("DB_URL"):
         try:
-            return _run(sql)
-        except Exception:
-            pass
+            df = _run(sql)
+            _SOURCES.add("db")
+            _FAILURES.pop(name, None)
+            return df
+        except Exception as exc:
+            if STRICT:
+                raise
+            _FAILURES[name] = f"{type(exc).__name__}: {str(exc).strip()[:200]}"
     csv_path = DATA_DIR / f"{name}.csv"
     if csv_path.exists():
+        _SOURCES.add("csv")
         return pd.read_csv(csv_path)
     raise RuntimeError(
         f"DB_URL not set and no cached CSV at {csv_path}. "

@@ -1,165 +1,255 @@
 # Product Analytics and Experimentation
 
-E-commerce behavioural dataset (Kaggle, Sep 2020 – Feb 2021). Raw events loaded into Postgres, cleaned into a star schema, and analysed across funnel, cohort, retention, and revenue segments.
+Postgres star schema, SQL, and a Streamlit dashboard built on an e-commerce events CSV (Sep 2020 - Feb 2021). This is observational analysis only: no experiment was run. The "Experimentation" in the title refers to the test design proposed under Recommendation, which has not been run (see Limitations).
 
----
+![Dashboard](docs/screenshot.png)
+
+## Quick start
+
+**A. Dashboard only (no database, no network).** Shows saved sample exports from `dashboard/data/` with a banner saying so.
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && streamlit run dashboard/app.py
+```
+
+**B. Full pipeline.** Needs PostgreSQL 16 and the events CSV.
+
+```bash
+createdb ecommerce
+cp .env.example .env                 # DB_URL=postgresql://localhost/ecommerce
+# place the CSV at data/events.csv (gitignored, ~105 MB)
+python etl/load.py                   # CSV -> raw_events
+python etl/profile.py                # optional data-quality checks
+python etl/build_dims.py             # runs sql/01_schema.sql, builds dims and facts
+export DB_URL="$(grep '^DB_URL=' .env | cut -d= -f2-)"
+for f in 02_funnel 03_cohorts 04_retention 05_segments; do psql "$DB_URL" -f sql/$f.sql; done
+python dashboard/export_data.py      # refresh dashboard/data/*.csv
+streamlit run dashboard/app.py
+```
+
+Dataset source: a Kaggle e-commerce events file. The exact name, URL and licence are not recorded in this repo (unverified).
 
 ## Dataset
 
-| Metric | Value |
-|--------|-------|
-| Raw events loaded | 885,129 |
-| Date range | 2020-09-24 → 2021-02-28 |
-| Unique users | 407,283 |
-| Unique products | 53,453 |
+| Item | Value |
+|------|-------|
+| Raw rows (`data/events.csv`) | 885,129 |
+| Rows in `fct_events` after cleaning | 884,133 |
+| Date range (UTC) | 2020-09-24 11:57:06 to 2021-02-28 23:59:09 |
+| Users in `dim_users` | 407,283 (407,237 have an event in `fct_events`) |
+| Products | 53,453 (53,452 appear in `fct_events`) |
 | Sessions | 490,398 |
-| Events after dedup | 884,133 |
+| Purchase events / purchase sessions | 37,343 / 24,344 |
+| Total revenue | $5,125,113.92 |
 
----
+All dates and weekdays are computed in UTC. Each product has one price in the data. Price bands: `under_50` (<50), `50_to_200` (50 to <200), `200_to_500` (200 to <500), `over_500` (>=500).
 
-## Funnel
+### Data cleaning
 
-### Overall (unique users)
+996 raw rows are dropped when building `fct_events`:
 
-| Stage | Users | Conversion |
-|-------|-------|------------|
-| Viewed at least one product | 406,817 | — |
+| Reason | Rows |
+|--------|------|
+| `user_session` is null | 165 |
+| Duplicate: same user, product, event type, second | 831 |
+
+46 users appear only in dropped rows. Dimension counts (users, products) come from all raw rows.
+
+## Findings
+
+### Funnel
+
+Distinct users, whole period, not time-ordered.
+
+| Stage | Users | Rate |
+|-------|-------|------|
+| Viewed | 406,817 | - |
 | Added to cart | 36,948 | 9.08% of viewers |
-| Purchased | 21,304 | 57.66% of carters · **5.24% overall** |
+| Purchased | 21,304 | 5.24% of viewers |
+| Purchased and carted | 20,055 | 54.28% of carters |
 
-### View → Cart by price band
+The funnel is not strictly nested: 1,249 of 21,304 purchasers (5.9%) have no cart event and 420 have no view event. The 54.28% counts only purchasers who also carted; the naive purchasers/carters ratio is 57.66%.
 
-| Price band | Viewers | Cart adders | View→Cart | Cart→Purchase |
-|------------|---------|-------------|-----------|---------------|
-| under_50 | 202,769 | 15,474 | 7.63% | 62.78% |
-| 50_to_200 | 146,132 | 11,754 | 8.04% | 56.36% |
-| 200_to_500 | 68,055 | 9,710 | 14.27% | 49.67% |
-| over_500 | 19,378 | 1,870 | 9.65% | 50.80% |
+**By price band** (users are counted once per band they touch, so bands overlap and do not sum; cart-to-purchase uses purchasers who also carted):
 
-Higher-priced items attract more intentional browsers (14.27% view→cart for 200–500) but close at a lower rate.
+| Band | Viewers | Cart adders | Purchasers | View to cart | Cart to purchase |
+|------|---------|-------------|------------|--------------|------------------|
+| under_50 | 202,769 | 15,474 | 9,715 | 7.63% | 58.67% |
+| 50_to_200 | 146,132 | 11,754 | 6,624 | 8.04% | 53.29% |
+| 200_to_500 | 68,055 | 9,710 | 4,823 | 14.27% | 47.08% |
+| over_500 | 19,378 | 1,870 | 950 | 9.65% | 46.74% |
 
-### View → Purchase by day of week
+Cart-to-purchase falls as price rises; 200_to_500 and over_500 are not distinguishable (see noise table).
 
-| Day (0=Mon) | Viewers | Purchasers | View→Purchase |
-|-------------|---------|------------|---------------|
-| Wednesday | 66,033 | 3,501 | 5.30% |
-| Thursday | 65,430 | 3,388 | 5.18% |
-| Tuesday | 68,121 | 3,498 | 5.13% |
-| Saturday | 63,569 | 3,153 | 4.96% |
-| Sunday | 59,477 | 2,958 | 4.97% |
+**By weekday** (UTC; purchasers / viewers):
 
-Midweek (Tue–Thu) converts ~0.3 pp better than weekends.
+| Day | Viewers | Cart adders | Purchasers | View to purchase |
+|-----|---------|-------------|------------|------------------|
+| Mon | 68,079 | 6,234 | 3,525 | 5.18% |
+| Tue | 66,290 | 6,057 | 3,465 | 5.23% |
+| Wed | 65,717 | 5,966 | 3,423 | 5.21% |
+| Thu | 65,176 | 5,885 | 3,353 | 5.14% |
+| Fri | 65,528 | 5,728 | 3,257 | 4.97% |
+| Sat | 59,995 | 5,364 | 3,008 | 5.01% |
+| Sun | 62,531 | 5,491 | 3,076 | 4.92% |
 
----
+Tue-Thu pooled 5.19% vs Sat-Sun pooled 4.97%: +0.23pp. The same users appear on several days, so the interval below is too narrow. Treat this as a small effect.
 
-## Cohorts
+### Cohorts
 
-Weekly cohorts; each user assigned to the Monday of their first-seen week.
+Weekly cohort = Monday of the user's first-event week (UTC). The rate is the share of the cohort with a purchase on day 1..N after the user's first-seen day. This is purchase conversion after the first visit, not repeat purchase: of the 3,771 users who purchased on day 1-60, 2,546 (67.5%) made their first-ever purchase on that later day.
 
-| Cohort week | Cohort size | D7 rate | D30 rate | D60 rate |
-|-------------|-------------|---------|----------|----------|
-| 2020-09-21 | 8,115 | 0.65% | 1.05% | 1.22% |
-| 2020-09-28 | 16,555 | 0.57% | 0.82% | 0.88% |
-| 2020-10-05 | 16,061 | 0.52% | 0.73% | 0.84% |
-| 2020-10-12 | 19,220 | 0.53% | 0.73% | 0.76% |
-| 2020-10-19 | 20,999 | 0.59% | 0.77% | 0.88% |
+A rate is blank when not every user in the cohort could be observed for the full N days (right-censored).
 
-All cohorts shown are fully observable through D60 (data extends to 2021-02-28). Retention rates are low in absolute terms — typical for a broad e-commerce catalogue without loyalty mechanics.
+| Cohort week | Size | D7 | D30 | D60 |
+|-------------|------|----|-----|-----|
+| 2020-09-21 | 7,691 | 0.53% | 0.96% | 1.14% |
+| 2020-09-28 | 16,563 | 0.54% | 0.78% | 0.85% |
+| 2020-10-05 | 15,982 | 0.48% | 0.68% | 0.79% |
+| 2020-10-12 | 19,143 | 0.44% | 0.65% | 0.68% |
+| 2020-10-19 | 21,095 | 0.51% | 0.69% | 0.80% |
+| 2020-10-26 | 20,860 | 0.52% | 0.70% | 0.76% |
+| 2020-11-02 | 22,133 | 0.68% | 0.87% | 0.93% |
+| 2020-11-09 | 22,667 | 0.67% | 0.83% | 0.87% |
+| 2020-11-16 | 23,540 | 0.57% | 0.75% | 0.83% |
+| 2020-11-23 | 16,596 | 0.66% | 0.86% | 0.95% |
+| 2020-11-30 | 14,997 | 0.59% | 0.73% | 0.81% |
+| 2020-12-07 | 16,042 | 0.61% | 0.84% | 0.94% |
+| 2020-12-14 | 16,567 | 0.82% | 1.03% | 1.12% |
+| 2020-12-21 | 16,577 | 0.80% | 1.00% | 1.07% |
+| 2020-12-28 | 13,520 | 0.57% | 0.87% | blank |
+| 2021-01-04 | 17,244 | 0.87% | 1.21% | blank |
+| 2021-01-11 | 18,963 | 0.81% | 1.11% | blank |
+| 2021-01-18 | 18,550 | 0.82% | 1.18% | blank |
+| 2021-01-25 | 17,722 | 0.71% | blank | blank |
+| 2021-02-01 | 19,270 | 0.66% | blank | blank |
+| 2021-02-08 | 17,900 | 0.83% | blank | blank |
+| 2021-02-15 | 17,308 | 0.81% | blank | blank |
+| 2021-02-22 | 16,353 | blank | blank | blank |
 
----
+D60 is blank for the 9 cohorts 2020-12-28 to 2021-02-22; D30 is also blank for the last 4 (2021-01-25 onward); D7 is blank for 2021-02-22. The first cohort holds only 4 days of data (data starts Thursday 2020-09-24). The earliest cohorts likely include returning customers because "first seen" is only the first event in this data window (magnitude unverified). Cohort sizes come from `dim_users` (all raw rows), so they differ by a few users from counts built on cleaned events.
 
-## Retention
+### Repeat purchase and return visits
 
-### Repeat purchase rate by first-purchase price band
+Population: 12,382 first-time buyers whose first purchase was at least 60 days before the end of the data (later buyers are excluded, right-censored). A repeat is a purchase in a different session than the first purchase, within 60 days. 1,367 repeat buyers = 11.04%.
 
-| First purchase band | First-time buyers | Returned | Repeat rate |
-|---------------------|-------------------|----------|-------------|
-| 50_to_200 | 6,484 | 2,393 | 36.91% |
-| 200_to_500 | 4,701 | 1,699 | 36.14% |
-| over_500 | 856 | 279 | 32.59% |
-| under_50 | 9,631 | 3,020 | 31.36% |
+By first-purchase band (one band per buyer: the most expensive item in the first purchase):
 
-Users who first buy in the mid-price range (50–500) return at the highest rates.
+| First-purchase band | Buyers | Repeat buyers | Repeat rate |
+|---------------------|--------|---------------|-------------|
+| 200_to_500 | 1,921 | 284 | 14.78% |
+| 50_to_200 | 3,967 | 488 | 12.30% |
+| over_500 | 231 | 26 | 11.26% |
+| under_50 | 6,263 | 569 | 9.09% |
 
-### Overall buyer activity windows
+Return visits, same 12,382 buyers: share with any event in a different session within N days after the first purchase.
 
-| Buyers | Active D7 | Active D30 | Active D60 |
-|--------|-----------|------------|------------|
-| 21,304 | 5.70% | 7.04% | 7.28% |
+| 7 days | 30 days | 60 days |
+|--------|---------|---------|
+| 22.40% | 24.92% | 25.68% |
 
----
+### Revenue
 
-## Revenue Segments
+`revenue_per_buyer` = total revenue / distinct buyers in the band (non-buyers excluded). `avg_item_price` = revenue / purchase events; each event is one item, not an order. Per purchase event the average is $137.24; per purchase session $210.53. Buyers overlap across bands (a buyer can buy in several).
 
-### ARPU by price band
+| Band | Buyers | Revenue | Revenue per buyer | Avg item price |
+|------|--------|---------|-------------------|----------------|
+| over_500 | 950 | $959,271.15 | $1,009.76 | $675.07 |
+| 200_to_500 | 4,823 | $2,561,827.32 | $531.17 | $313.76 |
+| 50_to_200 | 6,624 | $1,220,356.13 | $184.23 | $103.56 |
+| under_50 | 9,715 | $383,659.32 | $39.49 | $24.02 |
 
-| Price band | Buyers | Total revenue | ARPU |
-|------------|--------|---------------|------|
-| over_500 | 950 | $959,271 | $1,009.76 |
-| 200_to_500 | 4,823 | $2,561,827 | $531.17 |
-| 50_to_200 | 6,624 | $1,220,356 | $184.23 |
-| under_50 | 9,715 | $383,659 | $39.49 |
+By category, sorted by revenue:
 
-### ARPU by top categories
+| Category | Buyers | Revenue | Revenue per buyer |
+|----------|--------|---------|-------------------|
+| computers | 9,423 | $3,728,835.55 | $395.72 |
+| (no category) | 4,779 | $493,896.91 | $103.35 |
+| electronics | 4,141 | $450,348.57 | $108.75 |
+| auto | 628 | $117,312.54 | $186.80 |
+| stationery | 1,559 | $109,670.38 | $70.35 |
+| construction | 560 | $108,682.40 | $194.08 |
+| appliances | 554 | $105,299.99 | $190.07 |
+| country_yard | 18 | $4,339.47 | $241.08 |
+| furniture | 75 | $2,090.82 | $27.88 |
+| accessories | 33 | $2,084.41 | $63.16 |
+| sport | 2 | $1,706.40 | $853.20 |
+| medicine | 10 | $454.00 | $45.40 |
+| kids | 4 | $322.38 | $80.60 |
+| jewelry | 4 | $70.10 | $17.53 |
 
-| Category | Buyers | Total revenue | ARPU |
-|----------|--------|---------------|------|
-| computers | 9,423 | $3,728,836 | $395.72 |
-| construction | 560 | $108,682 | $194.08 |
-| appliances | 554 | $105,300 | $190.07 |
-| auto | 628 | $117,313 | $186.80 |
-| electronics | 4,141 | $450,349 | $108.75 |
+Computers = 72.76% of revenue.
 
-### Revenue concentration (quintiles)
+Buyer quintiles by revenue (21,304 buyers):
 
-| Quintile | Users | Revenue | Share |
-|----------|-------|---------|-------|
-| Top 20% | 4,261 | $3,473,193 | 67.77% |
-| 2nd 20% | 4,261 | $1,003,142 | 19.57% |
-| 3rd 20% | 4,261 | $406,696 | 7.94% |
-| 4th 20% | 4,261 | $172,407 | 3.36% |
-| Bottom 20% | 4,260 | $69,676 | 1.36% |
+| Quintile | Buyers | Revenue | Share |
+|----------|--------|---------|-------|
+| 1 (top 20%) | 4,261 | $3,473,192.81 | 67.77% |
+| 2 | 4,261 | $1,003,141.79 | 19.57% |
+| 3 | 4,261 | $406,696.37 | 7.94% |
+| 4 | 4,261 | $172,406.83 | 3.36% |
+| 5 | 4,260 | $69,676.12 | 1.36% |
 
-Top 20% of buyers drive 67.8% of revenue.
+The top 20% of buyers account for 67.77% of revenue (bootstrap 95% CI [67.16, 68.40]).
 
----
+## How big is the noise?
 
-## Recommendation
+| Claim | Difference | 95% CI | Verdict |
+|-------|-----------|--------|---------|
+| Cart to purchase, 200_to_500 vs 50_to_200 | -6.22pp | [-7.56, -4.88] | Real |
+| Cart to purchase, 200_to_500 vs over_500 | +0.34pp | [-2.13, +2.81], p=0.79 | Not distinguishable |
+| View to cart, 200_to_500 (14.27%) vs over_500 (9.65%) | +4.62pp | [+4.13, +5.11] | Real |
+| View to purchase, Tue-Thu vs Sat-Sun | +0.23pp | [+0.07, +0.38], p=0.004 | Small; CI too narrow (same users on several days) |
+| Repeat rate, 200_to_500 vs 50_to_200 | +2.48pp | [+0.59, +4.37], p=0.008 | Real |
+| Repeat rate, 200_to_500 vs under_50 | +5.70pp | [+3.96, +7.44] | Real |
+| Repeat rate, 200_to_500 vs over_500 | +3.53pp | [-0.85, +7.90], p=0.15 | Not distinguishable (231 buyers in over_500) |
 
-**Target view-to-cart drop-off, not cart abandonment.**
+"Real" means the interval excludes zero for the observed data; it says nothing about cause.
 
-The cart-to-purchase rate is already strong at 57.7%. The real leakage is earlier: 90.9% of users who view a product never add it to cart. A re-engagement nudge triggered 24h after a product view with no subsequent cart event would move the needle far more than optimising checkout. The 200–500 price band is the best starting point — it already has the highest view-to-cart rate (14.27%), signalling intent, but the lowest cart-to-purchase close rate (49.67%), suggesting price friction is the final barrier. A targeted discount or financing prompt for that segment could close both gaps simultaneously.
+## Recommendation (a hypothesis, not a conclusion)
 
----
+The biggest drop is view to cart: 90.9% of viewers never add to cart (100 - 9.08). Cart to purchase falls as price rises (58.67% to 46.74%), but 200_to_500 and over_500 are not distinguishable. Nothing here shows why (price, category mix, or product type), and observational data cannot show that a nudge or discount would work.
 
-## Project Structure
+Proposed test design (not run; no sample size has been calculated): randomize a re-engagement nudge for viewers with no cart event. Primary metric: view-to-cart conversion. Guardrail: cart-to-purchase and refunds, if refund data is available.
+
+## Limitations
+
+- Observational data; no experiment was run.
+- One dataset, one period (Sep 2020 - Feb 2021, includes holidays); store and region unknown; source licence unverified.
+- The user-level funnel is not time-ordered and not strictly nested.
+- Right-censoring: D60 is blank for the last 9 cohorts, D30 for the last 4, D7 for the last 1; repeat-purchase and return-visit rates exclude buyers whose first purchase was within 60 days of the end of the data.
+- The cohort metric is purchase conversion after first visit, not repeat purchase.
+- The first cohorts are partial (first cohort has 4 days) and left-censored ("first seen" is only the first event in this window).
+- Revenue is dominated by one category (computers, 72.76%).
+- `revenue_per_buyer` excludes non-buyers; `avg_item_price` is per item, not per order.
+- The weekday CI is too narrow because users repeat across days.
+- Ids are anonymised, so one person may have several user_ids (unverified).
+- The dedup rule (same user, product, event type, second) may drop genuine double-quantity purchases.
+
+## Project structure
 
 ```
+data/events.csv         # raw CSV (gitignored)
 etl/
-  load.py          # Load raw CSV into raw_events
-  profile.py       # Data quality checks
-  build_dims.py    # Build star schema
+  load.py               # CSV -> raw_events
+  profile.py            # data-quality checks
+  build_dims.py         # cleaning, dims and facts (runs sql/01_schema.sql)
 sql/
-  01_schema.sql    # DDL for all tables
-  02_funnel.sql    # Funnel queries
-  03_cohorts.sql   # Cohort and repeat-purchase analysis
-  04_retention.sql # Buyer activity windows
-  05_segments.sql  # Revenue segmentation
-docs/
-  schema.md        # Table definitions and cleaning decisions log
+  01_schema.sql         # DDL
+  02_funnel.sql         # funnel queries
+  03_cohorts.sql        # cohorts and repeat purchase
+  04_retention.sql      # buyer activity windows
+  05_segments.sql       # revenue segments
+dashboard/
+  app.py                # Streamlit app
+  queries.py            # live Postgres queries, falls back to exports
+  export_data.py        # writes dashboard/data/*.csv
+  data/                 # saved sample exports
+docs/                   # schema.md, concepts.md, guide.md, design notes
 ```
 
-## Setup
+## Reproducibility
 
-```bash
-# Requires PostgreSQL 16 and Python 3.x
-cp .env.example .env        # set DB_URL=postgresql://localhost/ecommerce
-source .venv/bin/activate
-python etl/load.py
-python etl/build_dims.py
-export DB_URL="$(grep '^DB_URL=' .env | cut -d= -f2-)"
-psql "$DB_URL" -f sql/02_funnel.sql
-psql "$DB_URL" -f sql/03_cohorts.sql
-psql "$DB_URL" -f sql/04_retention.sql
-psql "$DB_URL" -f sql/05_segments.sql
-```
+Sessions are forced to UTC. Two full rebuilds of the derived tables from `raw_events` gave identical table contents and identical SQL output. There is no randomness and no model, so there are no seeds.
+
+Environment: Python 3.14.0, pandas 2.3.3, psycopg2-binary 2.9.13, streamlit 1.51.0, plotly 6.5.0, matplotlib 3.10.7, python-dotenv 1.2.2, PostgreSQL 16.15, macOS.
