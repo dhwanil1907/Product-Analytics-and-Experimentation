@@ -1,4 +1,4 @@
-price_band,buyers,total_revenue,arpu,aov
+price_band,buyers,total_revenue,revenue_per_buyer,avg_item_price
 over_500,950,959271.15,1009.76,675.07
 200_to_500,4823,2561827.32,531.17,313.76
 50_to_200,6624,1220356.13,184.23,103.56

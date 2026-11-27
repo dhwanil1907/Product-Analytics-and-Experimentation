@@ -143,7 +143,7 @@ def run_build(db_url: str) -> None:
     if not SCHEMA_SQL.is_file():
         sys.exit(f"Missing {SCHEMA_SQL}. Add sql/01_schema.sql first.")
 
-    with psycopg2.connect(db_url) as conn:
+    with psycopg2.connect(db_url, options="-c TimeZone=UTC") as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM raw_events")
             row = cur.fetchone()

@@ -105,7 +105,7 @@ CHECKS: list[tuple[str, str]] = [
 
 def run_report(db_url: str) -> None:
     """Connect once and run every profiling query."""
-    with psycopg2.connect(db_url) as conn:
+    with psycopg2.connect(db_url, options="-c TimeZone=UTC") as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM raw_events")
             total = cur.fetchone()

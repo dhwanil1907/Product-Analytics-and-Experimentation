@@ -19,7 +19,8 @@ load_dotenv(ROOT / ".env")
 
 
 def _conn():
-    return psycopg2.connect(os.environ["DB_URL"])
+    # Force UTC so weekdays and cohort weeks do not depend on the server's timezone.
+    return psycopg2.connect(os.environ["DB_URL"], options="-c TimeZone=UTC")
 
 
 def _run(sql: str) -> pd.DataFrame:
@@ -74,19 +75,33 @@ def get_funnel_overall() -> pd.DataFrame:
     return _load(
         "funnel_overall",
         """
-        WITH s AS (
+        WITH user_stages AS (
             SELECT
-                COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'view')     AS viewers,
-                COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'cart')     AS cart_adders,
-                COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'purchase') AS purchasers
+                user_id,
+                BOOL_OR(event_type = 'view') AS viewed,
+                BOOL_OR(event_type = 'cart') AS carted,
+                BOOL_OR(event_type = 'purchase') AS purchased
             FROM fct_events
+            GROUP BY user_id
+        ),
+        stage_users AS (
+            SELECT
+                COUNT(*) FILTER (WHERE viewed) AS viewers,
+                COUNT(*) FILTER (WHERE carted) AS cart_adders,
+                COUNT(*) FILTER (WHERE purchased) AS purchasers,
+                COUNT(*) FILTER (WHERE carted AND purchased) AS purchasers_from_cart
+            FROM user_stages
         )
         SELECT
-            viewers, cart_adders, purchasers,
-            ROUND(100.0 * cart_adders  / NULLIF(viewers, 0), 2)     AS view_to_cart_pct,
-            ROUND(100.0 * purchasers   / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_pct,
-            ROUND(100.0 * purchasers   / NULLIF(viewers, 0), 2)     AS overall_conversion_pct
-        FROM s
+            viewers,
+            cart_adders,
+            purchasers,
+            purchasers_from_cart,
+            ROUND(100.0 * cart_adders / NULLIF(viewers, 0), 2) AS view_to_cart_pct,
+            ROUND(100.0 * purchasers_from_cart / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_pct,
+            ROUND(100.0 * purchasers / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_unnested_pct,
+            ROUND(100.0 * purchasers / NULLIF(viewers, 0), 2) AS overall_conversion_pct
+        FROM stage_users
         """,
     )
 
@@ -96,21 +111,36 @@ def get_funnel_by_price_band() -> pd.DataFrame:
     return _load(
         "funnel_by_price_band",
         """
-        WITH f AS (
+        WITH user_band AS (
             SELECT
                 p.price_band,
-                COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'view')     AS viewers,
-                COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'cart')     AS cart_adders,
-                COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'purchase') AS purchasers
+                e.user_id,
+                BOOL_OR(e.event_type = 'view') AS viewed,
+                BOOL_OR(e.event_type = 'cart') AS carted,
+                BOOL_OR(e.event_type = 'purchase') AS purchased
             FROM fct_events e
-            JOIN dim_products p ON p.product_id = e.product_id
-            GROUP BY p.price_band
+            INNER JOIN dim_products p ON p.product_id = e.product_id
+            GROUP BY p.price_band, e.user_id
+        ),
+        funnel AS (
+            SELECT
+                price_band,
+                COUNT(*) FILTER (WHERE viewed) AS viewers,
+                COUNT(*) FILTER (WHERE carted) AS cart_adders,
+                COUNT(*) FILTER (WHERE purchased) AS purchasers,
+                COUNT(*) FILTER (WHERE carted AND purchased) AS purchasers_from_cart
+            FROM user_band
+            GROUP BY price_band
         )
         SELECT
-            price_band, viewers, cart_adders, purchasers,
-            ROUND(100.0 * cart_adders / NULLIF(viewers, 0), 2)     AS view_to_cart_pct,
-            ROUND(100.0 * purchasers  / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_pct
-        FROM f
+            price_band,
+            viewers,
+            cart_adders,
+            purchasers,
+            purchasers_from_cart,
+            ROUND(100.0 * cart_adders / NULLIF(viewers, 0), 2) AS view_to_cart_pct,
+            ROUND(100.0 * purchasers_from_cart / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_pct
+        FROM funnel
         ORDER BY viewers DESC
         """,
     )
@@ -148,11 +178,16 @@ def get_cohorts() -> pd.DataFrame:
     return _load(
         "cohorts",
         """
-        WITH user_purchases AS (
-            SELECT u.user_id, u.cohort_week, u.first_seen,
-                   (e.event_time::date - u.first_seen::date) AS days_since_first
+        WITH bounds AS (
+            SELECT MAX(event_time)::date AS max_event_date FROM fct_events
+        ),
+        user_purchases AS (
+            SELECT
+                u.user_id,
+                u.cohort_week,
+                (e.event_time::date - u.first_seen::date) AS days_since_first
             FROM dim_users u
-            JOIN fct_events e
+            INNER JOIN fct_events e
                 ON e.user_id = u.user_id
                 AND e.event_type = 'purchase'
                 AND e.event_time > u.first_seen
@@ -163,25 +198,49 @@ def get_cohorts() -> pd.DataFrame:
             GROUP BY cohort_week
         ),
         cohort_returns AS (
-            SELECT cohort_week,
-                COUNT(DISTINCT user_id) FILTER (WHERE days_since_first BETWEEN 1 AND 7)  AS returned_d7,
-                COUNT(DISTINCT user_id) FILTER (WHERE days_since_first BETWEEN 1 AND 30) AS returned_d30,
-                COUNT(DISTINCT user_id) FILTER (WHERE days_since_first BETWEEN 1 AND 60) AS returned_d60
+            SELECT
+                cohort_week,
+                COUNT(DISTINCT user_id) FILTER (
+                    WHERE days_since_first BETWEEN 1 AND 7
+                ) AS returned_d7,
+                COUNT(DISTINCT user_id) FILTER (
+                    WHERE days_since_first BETWEEN 1 AND 30
+                ) AS returned_d30,
+                COUNT(DISTINCT user_id) FILTER (
+                    WHERE days_since_first BETWEEN 1 AND 60
+                ) AS returned_d60
             FROM user_purchases
             GROUP BY cohort_week
+        ),
+        flagged AS (
+            -- The last user in a cohort first appears on cohort_week + 6 days.
+            SELECT
+                cs.cohort_week,
+                cs.cohort_size,
+                COALESCE(cr.returned_d7, 0) AS returned_d7,
+                COALESCE(cr.returned_d30, 0) AS returned_d30,
+                COALESCE(cr.returned_d60, 0) AS returned_d60,
+                (cs.cohort_week + 6 + 7 <= b.max_event_date) AS d7_complete,
+                (cs.cohort_week + 6 + 30 <= b.max_event_date) AS d30_complete,
+                (cs.cohort_week + 6 + 60 <= b.max_event_date) AS d60_complete
+            FROM cohort_sizes cs
+            CROSS JOIN bounds b
+            LEFT JOIN cohort_returns cr USING (cohort_week)
         )
         SELECT
-            cs.cohort_week,
-            cs.cohort_size,
-            COALESCE(cr.returned_d7,  0) AS returned_d7,
-            COALESCE(cr.returned_d30, 0) AS returned_d30,
-            COALESCE(cr.returned_d60, 0) AS returned_d60,
-            ROUND(100.0 * COALESCE(cr.returned_d7,  0) / cs.cohort_size, 2) AS d7_rate_pct,
-            ROUND(100.0 * COALESCE(cr.returned_d30, 0) / cs.cohort_size, 2) AS d30_rate_pct,
-            ROUND(100.0 * COALESCE(cr.returned_d60, 0) / cs.cohort_size, 2) AS d60_rate_pct
-        FROM cohort_sizes cs
-        LEFT JOIN cohort_returns cr USING (cohort_week)
-        ORDER BY cs.cohort_week
+            cohort_week,
+            cohort_size,
+            returned_d7,
+            returned_d30,
+            returned_d60,
+            CASE WHEN d7_complete THEN ROUND(100.0 * returned_d7 / cohort_size, 2) END AS d7_rate_pct,
+            CASE WHEN d30_complete THEN ROUND(100.0 * returned_d30 / cohort_size, 2) END AS d30_rate_pct,
+            CASE WHEN d60_complete THEN ROUND(100.0 * returned_d60 / cohort_size, 2) END AS d60_rate_pct,
+            d7_complete,
+            d30_complete,
+            d60_complete
+        FROM flagged
+        ORDER BY cohort_week
         """,
     )
 
@@ -195,32 +254,43 @@ def get_repeat_rates() -> pd.DataFrame:
     return _load(
         "repeat_rates",
         """
-        WITH first_purchase_events AS (
-            SELECT u.user_id, u.first_purchase, p.price_band AS first_purchase_band
+        WITH bounds AS (
+            SELECT MAX(event_time) AS max_event_time FROM fct_events
+        ),
+        first_purchase_events AS (
+            SELECT DISTINCT ON (u.user_id)
+                u.user_id,
+                u.first_purchase,
+                e.user_session AS first_session,
+                p.price_band AS first_purchase_band
             FROM dim_users u
-            JOIN fct_events e
+            INNER JOIN fct_events e
                 ON e.user_id = u.user_id
                 AND e.event_type = 'purchase'
                 AND e.event_time = u.first_purchase
-                AND e.price > 0
-            JOIN dim_products p ON p.product_id = e.product_id
+            INNER JOIN dim_products p ON p.product_id = e.product_id
+            CROSS JOIN bounds b
             WHERE u.first_purchase IS NOT NULL
+              AND u.first_purchase <= b.max_event_time - INTERVAL '60 days'
+            ORDER BY u.user_id, e.price DESC, e.product_id, e.user_session
         ),
-        second_purchase AS (
+        repeat_buyers AS (
             SELECT DISTINCT fp.user_id
             FROM first_purchase_events fp
-            JOIN fct_events e
+            INNER JOIN fct_events e
                 ON e.user_id = fp.user_id
                 AND e.event_type = 'purchase'
+                AND e.user_session <> fp.first_session
                 AND e.event_time > fp.first_purchase
+                AND e.event_time <= fp.first_purchase + INTERVAL '60 days'
         )
         SELECT
             fp.first_purchase_band,
-            COUNT(DISTINCT fp.user_id)  AS first_time_buyers,
-            COUNT(DISTINCT sp.user_id)  AS returned_buyers,
-            ROUND(100.0 * COUNT(DISTINCT sp.user_id) / NULLIF(COUNT(DISTINCT fp.user_id), 0), 2) AS repeat_rate_pct
+            COUNT(*) AS first_time_buyers,
+            COUNT(rb.user_id) AS returned_buyers,
+            ROUND(100.0 * COUNT(rb.user_id) / NULLIF(COUNT(*), 0), 2) AS repeat_rate_pct
         FROM first_purchase_events fp
-        LEFT JOIN second_purchase sp ON sp.user_id = fp.user_id
+        LEFT JOIN repeat_buyers rb ON rb.user_id = fp.user_id
         GROUP BY fp.first_purchase_band
         ORDER BY repeat_rate_pct DESC
         """,
@@ -232,25 +302,52 @@ def get_buyer_activity() -> pd.DataFrame:
     return _load(
         "buyer_activity",
         """
-        WITH buyers AS (
-            SELECT user_id, first_purchase
-            FROM dim_users
-            WHERE first_purchase IS NOT NULL
+        WITH bounds AS (
+            SELECT MAX(event_time) AS max_event_time FROM fct_events
+        ),
+        buyers AS (
+            SELECT DISTINCT ON (u.user_id)
+                u.user_id,
+                u.first_purchase,
+                e.user_session AS first_session
+            FROM dim_users u
+            INNER JOIN fct_events e
+                ON e.user_id = u.user_id
+                AND e.event_type = 'purchase'
+                AND e.event_time = u.first_purchase
+            CROSS JOIN bounds b
+            WHERE u.first_purchase IS NOT NULL
+              AND u.first_purchase <= b.max_event_time - INTERVAL '60 days'
+            ORDER BY u.user_id, e.price DESC, e.product_id, e.user_session
         ),
         activity AS (
-            SELECT b.user_id,
-                   MIN(e.event_time::date - b.first_purchase::date) AS days_to_return
+            SELECT
+                b.user_id,
+                MIN(e.event_time - b.first_purchase) AS time_to_return
             FROM buyers b
-            JOIN fct_events e
+            INNER JOIN fct_events e
                 ON e.user_id = b.user_id
+                AND e.user_session <> b.first_session
                 AND e.event_time > b.first_purchase
             GROUP BY b.user_id
         )
         SELECT
-            COUNT(*)                                                                              AS first_time_buyers,
-            ROUND(100.0 * COUNT(*) FILTER (WHERE days_to_return BETWEEN 1 AND 7)  / NULLIF(COUNT(*), 0), 2) AS active_d7_pct,
-            ROUND(100.0 * COUNT(*) FILTER (WHERE days_to_return BETWEEN 1 AND 30) / NULLIF(COUNT(*), 0), 2) AS active_d30_pct,
-            ROUND(100.0 * COUNT(*) FILTER (WHERE days_to_return BETWEEN 1 AND 60) / NULLIF(COUNT(*), 0), 2) AS active_d60_pct
+            COUNT(*) AS first_time_buyers,
+            ROUND(
+                100.0 * COUNT(*) FILTER (WHERE a.time_to_return <= INTERVAL '7 days')
+                / NULLIF(COUNT(*), 0),
+                2
+            ) AS active_d7_pct,
+            ROUND(
+                100.0 * COUNT(*) FILTER (WHERE a.time_to_return <= INTERVAL '30 days')
+                / NULLIF(COUNT(*), 0),
+                2
+            ) AS active_d30_pct,
+            ROUND(
+                100.0 * COUNT(*) FILTER (WHERE a.time_to_return <= INTERVAL '60 days')
+                / NULLIF(COUNT(*), 0),
+                2
+            ) AS active_d60_pct
         FROM buyers b
         LEFT JOIN activity a ON a.user_id = b.user_id
         """,
@@ -270,13 +367,13 @@ def get_arpu_by_band() -> pd.DataFrame:
             p.price_band,
             COUNT(DISTINCT e.user_id)                                              AS buyers,
             ROUND(SUM(e.price), 2)                                                 AS total_revenue,
-            ROUND(SUM(e.price) / NULLIF(COUNT(DISTINCT e.user_id), 0), 2)         AS arpu,
-            ROUND(SUM(e.price) / NULLIF(COUNT(*), 0), 2)                          AS aov
+            ROUND(SUM(e.price) / NULLIF(COUNT(DISTINCT e.user_id), 0), 2)         AS revenue_per_buyer,
+            ROUND(SUM(e.price) / NULLIF(COUNT(*), 0), 2)                          AS avg_item_price
         FROM fct_events e
         JOIN dim_products p ON p.product_id = e.product_id
         WHERE e.event_type = 'purchase' AND e.price > 0
         GROUP BY p.price_band
-        ORDER BY arpu DESC
+        ORDER BY revenue_per_buyer DESC
         """,
     )
 
@@ -290,7 +387,7 @@ def get_arpu_by_category() -> pd.DataFrame:
             COALESCE(p.category, '(no category)') AS category,
             COUNT(DISTINCT e.user_id)              AS buyers,
             ROUND(SUM(e.price), 2)                 AS total_revenue,
-            ROUND(SUM(e.price) / NULLIF(COUNT(DISTINCT e.user_id), 0), 2) AS arpu
+            ROUND(SUM(e.price) / NULLIF(COUNT(DISTINCT e.user_id), 0), 2) AS revenue_per_buyer
         FROM fct_events e
         JOIN dim_products p ON p.product_id = e.product_id
         WHERE e.event_type = 'purchase' AND e.price > 0

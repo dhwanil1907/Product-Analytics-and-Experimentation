@@ -393,9 +393,9 @@ with tab_revenue:
     col1, col2 = st.columns(2)
     with col1:
         fig_arpu = px.bar(
-            arpu_df, x="label", y="arpu", title="ARPU — Avg. Revenue per User",
+            arpu_df, x="label", y="revenue_per_buyer", title="ARPU — Avg. Revenue per User",
             color="label", color_discrete_sequence=PALETTE,
-            labels={"label": "Price Band", "arpu": "ARPU ($)"}, text="arpu",
+            labels={"label": "Price Band", "revenue_per_buyer": "ARPU ($)"}, text="revenue_per_buyer",
         )
         fig_arpu.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
         fig_arpu.update_layout(showlegend=False, height=340)
@@ -403,9 +403,9 @@ with tab_revenue:
 
     with col2:
         fig_aov = px.bar(
-            arpu_df, x="label", y="aov", title="AOV — Avg. Order Value",
+            arpu_df, x="label", y="avg_item_price", title="AOV — Avg. Order Value",
             color="label", color_discrete_sequence=PALETTE,
-            labels={"label": "Price Band", "aov": "AOV ($)"}, text="aov",
+            labels={"label": "Price Band", "avg_item_price": "AOV ($)"}, text="avg_item_price",
         )
         fig_aov.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
         fig_aov.update_layout(showlegend=False, height=340)
@@ -417,11 +417,11 @@ with tab_revenue:
     cat_df = cat_df[cat_df["category"] != "(no category)"].head(10)
 
     fig_cat = px.bar(
-        cat_df.sort_values("arpu", ascending=True),
-        x="arpu", y="category", orientation="h",
+        cat_df.sort_values("revenue_per_buyer", ascending=True),
+        x="revenue_per_buyer", y="category", orientation="h",
         color="total_revenue", color_continuous_scale="Blues",
-        labels={"arpu": "ARPU ($)", "category": "Category", "total_revenue": "Revenue ($)"},
-        text="arpu",
+        labels={"revenue_per_buyer": "ARPU ($)", "category": "Category", "total_revenue": "Revenue ($)"},
+        text="revenue_per_buyer",
     )
     fig_cat.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
     fig_cat.update_layout(height=380)
