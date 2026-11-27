@@ -79,32 +79,7 @@ FROM funnel
 ORDER BY viewers DESC;
 
 -- ---------------------------------------------------------------------------
--- Query 3: Funnel by brand (brands with at least 500 viewers)
--- Filters out tiny brands whose rates bounce around.
--- ---------------------------------------------------------------------------
-WITH funnel AS (
-    SELECT
-        COALESCE(p.brand, '(no brand)') AS brand,
-        COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'view') AS viewers,
-        COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'cart') AS cart_adders,
-        COUNT(DISTINCT e.user_id) FILTER (WHERE e.event_type = 'purchase') AS purchasers
-    FROM fct_events e
-    INNER JOIN dim_products p ON p.product_id = e.product_id
-    GROUP BY COALESCE(p.brand, '(no brand)')
-)
-SELECT
-    brand,
-    viewers,
-    cart_adders,
-    purchasers,
-    ROUND(100.0 * cart_adders / NULLIF(viewers, 0), 2) AS view_to_cart_pct,
-    ROUND(100.0 * purchasers / NULLIF(cart_adders, 0), 2) AS cart_to_purchase_pct
-FROM funnel
-WHERE viewers >= 500
-ORDER BY cart_to_purchase_pct ASC NULLS LAST, viewers DESC;
-
--- ---------------------------------------------------------------------------
--- Query 4: Funnel by day of week (Postgres DOW: 0 = Sunday, UTC)
+-- Query 3: Funnel by day of week (Postgres DOW: 0 = Sunday, UTC)
 -- Uses the event timestamp, not session start.
 -- ---------------------------------------------------------------------------
 WITH funnel AS (

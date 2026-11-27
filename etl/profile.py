@@ -135,10 +135,7 @@ def run_report(db_url: str) -> None:
                             print(f"  {col}: {val}")
                 print()
 
-    print(
-        "Copy counts into docs/schema.md cleaning log. "
-        "build_dims.py dedupes using the 1-second rule in check 3."
-    )
+    print("build_dims.py dedupes using the 1-second rule in check 3.")
 
 
 def main() -> None:
