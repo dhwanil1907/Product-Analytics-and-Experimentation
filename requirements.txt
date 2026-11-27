@@ -1,6 +1,7 @@
-psycopg2-binary
-pandas
-python-dotenv
-streamlit
-plotly
-matplotlib
+# Versions verified with Python 3.14.0
+psycopg2-binary==2.9.13
+pandas==2.3.3
+python-dotenv==1.2.2
+streamlit==1.51.0
+plotly==6.5.0
+matplotlib==3.10.7
