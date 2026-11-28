@@ -1,7 +1,7 @@
-# Versions verified with Python 3.14.0
+# Versions verified by clean installs on Python 3.13 and 3.14 (streamlit 1.51.0 needs pyarrow<22, which has no 3.14 wheel)
 psycopg2-binary==2.9.13
 pandas==2.3.3
 python-dotenv==1.2.2
-streamlit==1.51.0
+streamlit==1.67.0
 plotly==6.5.0
 matplotlib==3.10.7

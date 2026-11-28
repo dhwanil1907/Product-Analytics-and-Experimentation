@@ -265,4 +265,4 @@ requirements-dev.txt    # adds pytest
 
 Sessions are forced to UTC. The sample is deterministic (hash of `user_id`, no randomness). The funnel and the repeat-purchase and return-visit figures were also recomputed from `data/events.csv` with a separate pandas script and matched the SQL output exactly. The old dataset used by earlier versions of this project is no longer on the web; none of its numbers appear here.
 
-Environment: Python 3.14.0, pandas 2.3.3, psycopg2-binary 2.9.13, streamlit 1.51.0, plotly 6.5.0, matplotlib 3.10.7, python-dotenv 1.2.2, PostgreSQL 16.15, macOS.
+Environment: clean installs of `requirements.txt` verified on Python 3.13 and 3.14 (pandas 2.3.3, psycopg2-binary 2.9.13, streamlit 1.67.0, plotly 6.5.0, matplotlib 3.10.7, python-dotenv 1.2.2), PostgreSQL 16.15, macOS. Earlier pins used streamlit 1.51.0, which cannot be installed from scratch on Python 3.14 (it needs pyarrow<22, which has no 3.14 wheel).
