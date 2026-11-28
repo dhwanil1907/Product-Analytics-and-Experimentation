@@ -41,7 +41,7 @@ pytest tests
 
 ## Dataset
 
-Source: "eCommerce behavior data from multi category store", REES46 / Michael Kechinov, on Kaggle: https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store. REES46's own page lists it as "Multi-category, behavior events": https://rees46.com/en/datasets. **Licence: unverified.** The Kaggle page could not be read automatically; check its License field before reusing the data. This project uses the October and November 2019 files only.
+Source: "eCommerce behavior data from multi category store", REES46 / Michael Kechinov, on Kaggle: https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store. REES46's own page lists it as "Multi-category, behavior events": https://rees46.com/en/datasets. **Licence:** Kaggle lists it as "Data files © Original Authors" (not a Creative Commons licence). The dataset description says: "You can use this dataset for free. Just mention the source of it: link to this page and link to REES46 Marketing Platform" (https://rees46.com). This README gives both links. It says nothing about commercial use, redistribution or derivatives, so neither the raw nor the sampled data is committed here. Read from Kaggle's public API on 2026-11-27. This project uses the October and November 2019 files only.
 
 The raw files hold 109,950,743 events (Oct 42,448,764; Nov 67,501,979). `etl/sample.py` keeps every event of a hash-selected 1% of users (`crc32(user_id) % 100 == 0`), which keeps each user's sessions and history whole. Rates should be close to the full data, but absolute counts are about 1% of the store. The sample is deterministic.
 
@@ -219,7 +219,7 @@ Proposed test design (not run; no sample size has been calculated): randomize a 
 ## Limitations
 
 - Observational data; no experiment was run.
-- One dataset, one 61-day period that includes Black Friday; one store, region unknown. Source licence unverified.
+- One dataset, one 61-day period that includes Black Friday; one store, region unknown. Source terms: free use with attribution; nothing stated on redistribution.
 - 1% user sample: rates are estimates, absolute counts are about 1% of the store.
 - The user-level funnel is not time-ordered and not strictly nested.
 - Right-censoring: D30 is blank for the last 5 cohorts and D7 for the last 2; repeat-purchase and return-visit rates exclude buyers whose first purchase was within 30 days of the end of the data. A 60-day window cannot be observed.
