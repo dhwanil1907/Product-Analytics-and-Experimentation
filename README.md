@@ -4,7 +4,7 @@ Postgres star schema, SQL, and a Streamlit dashboard built on a 1% user sample o
 
 ![Dashboard](docs/screenshot.png)
 
-Short version: [docs/findings.md](docs/findings.md).
+Live dashboard: https://ecommerce--analytics.streamlit.app/ (saved exports, no database connected). Short version of the results: [docs/findings.md](docs/findings.md).
 
 ## Quick start
 
