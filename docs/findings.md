@@ -22,4 +22,4 @@ One page. Every number is in the README tables and is checked by `tests/test_met
 
 ## What I would do next
 
-Run the test already proposed in the README: randomize a re-engagement nudge for viewers with no cart event. Primary metric: view-to-cart conversion. Guardrail: cart-to-purchase. No sample size has been calculated and no experiment has been run.
+Run the test designed in [experiment_design.md](experiment_design.md): randomize a re-engagement nudge for users whose first view-only session ended without a cart. Primary metric: add to cart within 7 days (baseline 5.61%). Detecting a +10% relative lift at 80% power needs 27,649 users per arm. No experiment has been run.

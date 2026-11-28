@@ -1,6 +1,6 @@
 # Product Analytics and Experimentation
 
-Postgres star schema, SQL, and a Streamlit dashboard built on a 1% user sample of an e-commerce events dataset (Oct-Nov 2019). This is observational analysis only: no experiment was run. The "Experimentation" in the title refers to the test design proposed under Recommendation, which has not been run (see Limitations).
+Postgres star schema, SQL, and a Streamlit dashboard built on a 1% user sample of an e-commerce events dataset (Oct-Nov 2019). This is observational analysis only: no experiment was run. The "Experimentation" in the title refers to the pre-registered test design in [docs/experiment_design.md](docs/experiment_design.md), which has not been run (see Limitations).
 
 ![Dashboard](docs/screenshot.png)
 
@@ -25,7 +25,7 @@ python etl/load.py                   # CSV -> raw_events
 python etl/profile.py                # optional data-quality checks
 python etl/build_dims.py             # runs sql/01_schema.sql, builds dims and facts
 export DB_URL="$(grep '^DB_URL=' .env | cut -d= -f2-)"
-for f in 02_funnel 03_cohorts 04_retention 05_segments; do psql "$DB_URL" -f sql/$f.sql; done
+for f in 02_funnel 03_cohorts 04_retention 05_segments 06_experiment_baseline; do psql "$DB_URL" -f sql/$f.sql; done
 python dashboard/export_data.py      # refresh dashboard/data/*.csv
 streamlit run dashboard/app.py
 ```
@@ -37,7 +37,7 @@ pip install -r requirements-dev.txt
 pytest tests
 ```
 
-`tests/test_metrics.py` pins the metric definitions (synthetic cases), the numbers in `dashboard/data/*.csv`, a pandas recompute from `data/events.csv` (skipped if the file is absent) and the SQL results (skipped if `DB_URL` is unset or the database is not built). Last run: 18 passed.
+`tests/test_metrics.py` pins the metric definitions (synthetic cases), the numbers in `dashboard/data/*.csv`, a pandas recompute from `data/events.csv` (skipped if the file is absent) and the SQL results (skipped if `DB_URL` is unset or the database is not built). It also covers the sample-size calculator (`tests/test_sample_size.py`: textbook values and a seeded power simulation) and the experiment baseline query. Last run: 25 passed.
 
 ## Dataset
 
@@ -214,7 +214,7 @@ Two-proportion Wald intervals from the counts in the tables above, groups treate
 
 The biggest drop is view to cart: 80.2% of viewers never add to cart (100 - 19.80). Cart to purchase is highest in the 50_to_200 band (52.90%) and lowest in under_50 (44.90%), but it does not fall steadily with price. Nothing here shows why (price, category mix, or product type), and observational data cannot show that a nudge or discount would work.
 
-Proposed test design (not run; no sample size has been calculated): randomize a re-engagement nudge for viewers with no cart event. Primary metric: view-to-cart conversion. Guardrail: cart-to-purchase and refunds, if refund data is available.
+Proposed test (design only, not run; full plan in [docs/experiment_design.md](docs/experiment_design.md)): randomize a re-engagement nudge for users whose first view-only session ended without a cart. Primary metric: add to cart within 7 days. The observed baseline is 5.61% (2,613 of 46,564 eligible users). Detecting a +10% relative lift (5.61% to 6.17%) at 80% power and alpha 0.05 needs 27,649 users per arm (55,298 in total); the 1% sample enrols about 5,343 eligible users a week, so it is too small to run the test itself.
 
 ## Limitations
 
@@ -247,6 +247,9 @@ sql/
   03_cohorts.sql        # weekly cohorts
   04_retention.sql      # repeat purchase and return visits
   05_segments.sql       # revenue segments
+  06_experiment_baseline.sql  # baseline rate for the proposed test
+analysis/
+  sample_size.py        # sample size and duration for a two-arm conversion test
 dashboard/
   app.py                # Streamlit app
   queries.py            # live Postgres queries, falls back to exports
@@ -254,7 +257,7 @@ dashboard/
   data/                 # saved sample exports
 tests/
   test_metrics.py       # metric definitions, exports, pandas recompute, SQL
-docs/                   # findings.md, schema.md, concepts.md, guide.md, design notes
+docs/                   # findings.md, experiment_design.md, schema.md, concepts.md, guide.md, design notes
 requirements-dev.txt    # adds pytest
 ```
 

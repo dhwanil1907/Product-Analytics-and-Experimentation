@@ -331,3 +331,14 @@ def test_sql_cohorts_match_export(queries):
     assert list(live.columns) == list(saved.columns)
     assert live["cohort_size"].tolist() == saved["cohort_size"].tolist()
     assert live["returned_d30"].tolist() == saved["returned_d30"].tolist()
+
+
+def test_sql_experiment_baseline_matches_pandas_check(queries):
+    """sql/06_experiment_baseline.sql; figures confirmed with an independent pandas script."""
+    sql = (ROOT / "sql" / "06_experiment_baseline.sql").read_text(encoding="utf-8")
+    with queries._conn() as conn, conn.cursor() as cur:
+        cur.execute(sql)
+        eligible, converted, rate, per_week = cur.fetchone()
+    assert (eligible, converted) == (46_564, 2_613)
+    assert float(rate) == pytest.approx(5.61)
+    assert float(per_week) == 5_343
