@@ -269,7 +269,7 @@ dashboard/
   data/                 # saved sample exports
 tests/
   test_metrics.py       # metric definitions, exports, pandas recompute, SQL
-docs/                   # findings.md, experiment_design.md, schema.md, concepts.md, guide.md, design notes
+docs/                   # findings.md, experiment_design.md, schema.md, screenshot.png
 requirements-dev.txt    # adds pytest
 ```
 
