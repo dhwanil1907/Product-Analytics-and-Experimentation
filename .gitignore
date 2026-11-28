@@ -1,13 +1,16 @@
 # Secrets
 .env
 
-# Raw data (885K-row source file — too large to commit)
-data/events.csv
+# Raw data (sampled events file and the raw monthly downloads are too large to commit)
+/data/events.csv
+/data/archive*/
+/data/*.csv
 
 # Python
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
 
 # OS
 .DS_Store

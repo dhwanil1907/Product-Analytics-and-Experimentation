@@ -4,6 +4,8 @@ Postgres star schema, SQL, and a Streamlit dashboard built on a 1% user sample o
 
 ![Dashboard](docs/screenshot.png)
 
+Short version: [docs/findings.md](docs/findings.md).
+
 ## Quick start
 
 **A. Dashboard only (no database, no network).** Shows saved sample exports from `dashboard/data/` with a banner saying so.
@@ -27,6 +29,15 @@ for f in 02_funnel 03_cohorts 04_retention 05_segments; do psql "$DB_URL" -f sql
 python dashboard/export_data.py      # refresh dashboard/data/*.csv
 streamlit run dashboard/app.py
 ```
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests
+```
+
+`tests/test_metrics.py` pins the metric definitions (synthetic cases), the numbers in `dashboard/data/*.csv`, a pandas recompute from `data/events.csv` (skipped if the file is absent) and the SQL results (skipped if `DB_URL` is unset or the database is not built). Last run: 18 passed.
 
 ## Dataset
 
@@ -241,7 +252,10 @@ dashboard/
   queries.py            # live Postgres queries, falls back to exports
   export_data.py        # writes dashboard/data/*.csv
   data/                 # saved sample exports
-docs/                   # schema.md, concepts.md, guide.md, design notes
+tests/
+  test_metrics.py       # metric definitions, exports, pandas recompute, SQL
+docs/                   # findings.md, schema.md, concepts.md, guide.md, design notes
+requirements-dev.txt    # adds pytest
 ```
 
 ## Reproducibility
