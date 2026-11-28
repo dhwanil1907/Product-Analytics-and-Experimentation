@@ -398,11 +398,17 @@ with tab_retention:
     st.markdown("### Buyer Activity After First Purchase")
     c1, c2, c3 = st.columns(3)
     c1.metric("Buyers with a full 30-day window", f"{int(activity['first_time_buyers']):,}")
-    c2.metric("Return visit (new session) within 7 days", f"{float(activity['active_d7_pct'])}%")
-    c3.metric("Return visit (new session) within 30 days", f"{float(activity['active_d30_pct'])}%")
+    c2.metric(
+        "Return visit within 7 days", f"{float(activity['active_d7_pct'])}%",
+        help="Any event in a different session that starts at least 24 hours after the first purchase.",
+    )
+    c3.metric(
+        "Return visit within 30 days", f"{float(activity['active_d30_pct'])}%",
+        help="Any event in a different session that starts at least 24 hours after the first purchase.",
+    )
 
     st.divider()
-    st.markdown("### Repeat purchase (new session) within 30 days, by first-purchase price band")
+    st.markdown("### Repeat purchase within 30 days (new session, 24h+ after the first purchase), by first-purchase price band")
 
     repeat_df = q.get_repeat_rates().copy()
     repeat_df["label"] = repeat_df["first_purchase_band"].map(BAND_LABELS).fillna(
@@ -436,7 +442,9 @@ with tab_retention:
     hi, lo = top.iloc[0], top.iloc[-1]
     small = repeat_df.sort_values("first_time_buyers").iloc[0]
     st.caption(
-        f"Base: buyers with a full 30-day window after their first purchase. "
+        f"Base: buyers with a full 30-day window after their first purchase. A repeat or return must be "
+        "in a new session starting at least 24 hours after it, because the source splits one shopping "
+        "trip into several sessions (about 20% of buyers have another session within an hour). "
         f"Highest repeat rate: {hi['label']} ({hi['repeat_rate_pct']}%, n={int(hi['first_time_buyers']):,}); "
         f"lowest: {lo['label']} ({lo['repeat_rate_pct']}%, n={int(lo['first_time_buyers']):,}). "
         f"{small['label']} has few buyers (n={int(small['first_time_buyers']):,}), "

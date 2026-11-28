@@ -1,5 +1,5 @@
 first_purchase_band,first_time_buyers,returned_buyers,repeat_rate_pct
-over_500,554,247,44.58
-50_to_200,1454,595,40.92
-200_to_500,886,353,39.84
-under_50,602,228,37.87
+over_500,554,214,38.63
+200_to_500,886,299,33.75
+50_to_200,1454,479,32.94
+under_50,602,184,30.56

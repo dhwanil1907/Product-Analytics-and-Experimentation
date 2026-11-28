@@ -8,14 +8,17 @@
 --     The data covers only Oct-Nov 2019, so a longer window leaves too few buyers.
 --   * "First purchase" means first purchase seen in the data. A buyer who purchased before
 --     Oct 1, 2019 is counted as first-time (left-censoring).
---   * "Repeat" and "return" mean activity in a DIFFERENT session than the first purchase.
---     Extra purchase rows inside the first session are the same order, not a repeat.
+--   * "Repeat" and "return" mean activity in a DIFFERENT session than the first purchase that
+--     starts at least 24 hours after it. Extra purchase rows inside the first session are the
+--     same order, not a repeat. The 24-hour minimum exists because the source splits one
+--     shopping trip into several sessions: about 20% of buyers have another session within an
+--     hour of their first purchase (investigated on this sample; see README).
 --   * Each buyer gets one band: the band of the most expensive item bought at first purchase
 --     (ties broken by product_id), so buyers are not double-counted across bands.
 SET TIME ZONE 'UTC';
 
 -- ---------------------------------------------------------------------------
--- Query 1: Repeat purchase rate (new session, within 30 days) by first-purchase price band
+-- Query 1: Repeat purchase rate (new session, within 30 days, 24h or more after the first purchase) by first-purchase price band
 -- ---------------------------------------------------------------------------
 WITH bounds AS (
     SELECT MAX(event_time) AS max_event_time FROM fct_events
@@ -44,7 +47,7 @@ repeat_buyers AS (
         ON e.user_id = fp.user_id
         AND e.event_type = 'purchase'
         AND e.user_session <> fp.first_session
-        AND e.event_time > fp.first_purchase
+        AND e.event_time >= fp.first_purchase + INTERVAL '24 hours'
         AND e.event_time <= fp.first_purchase + INTERVAL '30 days'
 )
 SELECT
@@ -59,7 +62,8 @@ ORDER BY repeat_rate_pct DESC;
 
 -- ---------------------------------------------------------------------------
 -- Query 2: Return visits after first purchase (any event, new session)
--- Share of buyers with any event in a different session within 7 / 30 days.
+-- Share of buyers with any event in a different session, 24h or more after the first purchase,
+-- within 7 / 30 days.
 -- ---------------------------------------------------------------------------
 WITH bounds AS (
     SELECT MAX(event_time) AS max_event_time FROM fct_events
@@ -87,7 +91,7 @@ activity AS (
     INNER JOIN fct_events e
         ON e.user_id = b.user_id
         AND e.user_session <> b.first_session
-        AND e.event_time > b.first_purchase
+        AND e.event_time >= b.first_purchase + INTERVAL '24 hours'
     GROUP BY b.user_id
 )
 SELECT

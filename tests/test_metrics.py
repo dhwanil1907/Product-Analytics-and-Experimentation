@@ -20,6 +20,9 @@ EXPORT_DIR = ROOT / "dashboard" / "data"
 EVENTS_CSV = ROOT / "data" / "events.csv"
 
 REPEAT_WINDOW_DAYS = 30
+# A repeat or return must start this long after the first purchase: the source splits one
+# shopping trip into several sessions (see analysis/session_gaps.py).
+MIN_GAP = pd.Timedelta(hours=24)
 
 
 # ---------------------------------------------------------------------------
@@ -63,24 +66,24 @@ def first_purchases(events: pd.DataFrame, window_days: int) -> pd.DataFrame:
 
 
 def repeat_buyers(events: pd.DataFrame, first: pd.DataFrame, window_days: int) -> set:
-    """Buyers with a purchase in a DIFFERENT session within window_days of the first purchase."""
+    """Buyers with a purchase in a DIFFERENT session, MIN_GAP to window_days after the first purchase."""
     purchases = events[events["event_type"] == "purchase"].merge(
         first, left_on="user_id", right_index=True
     )
     in_window = (
         (purchases["user_session"] != purchases["first_session"])
-        & (purchases["event_time"] > purchases["first_time"])
+        & (purchases["event_time"] >= purchases["first_time"] + MIN_GAP)
         & (purchases["event_time"] <= purchases["first_time"] + pd.Timedelta(days=window_days))
     )
     return set(purchases.loc[in_window, "user_id"])
 
 
 def return_visit_share(events: pd.DataFrame, first: pd.DataFrame, days: int) -> float:
-    """Percent of buyers with ANY event in a different session within `days` of first purchase."""
+    """Percent of buyers with ANY event in a different session, MIN_GAP to `days` after first purchase."""
     later = events.merge(first, left_on="user_id", right_index=True)
     later = later[
         (later["user_session"] != later["first_session"])
-        & (later["event_time"] > later["first_time"])
+        & (later["event_time"] >= later["first_time"] + MIN_GAP)
     ]
     time_to_return = (later["event_time"] - later["first_time"]).groupby(later["user_id"]).min()
     return 100 * (time_to_return <= pd.Timedelta(days=days)).sum() / len(first)
@@ -135,9 +138,11 @@ def test_repeat_purchase_needs_a_new_session_inside_the_window():
         (12, 0, "purchase", "c1", 10), (12, 40, "purchase", "c2", 10),
         # D: first purchase 10 days before the data ends, window not observable -> excluded
         (13, 50, "purchase", "d1", 10), (13, 60, "view", "d1", 10),
+        # E: new session only 2 hours later is the same shopping trip, not a repeat
+        (14, 0, "purchase", "e1", 10), (14, 2 / 24, "purchase", "e2", 10),
     ])
     first = first_purchases(events, window_days=30)
-    assert set(first.index) == {10, 11, 12}
+    assert set(first.index) == {10, 11, 12, 14}
     assert repeat_buyers(events, first, window_days=30) == {11}
 
 
@@ -146,11 +151,12 @@ def test_return_visit_is_any_event_in_a_new_session():
         (20, 0, "purchase", "a1", 10), (20, 3, "view", "a2", 10),   # back in 3 days
         (21, 0, "purchase", "b1", 10), (21, 10, "view", "b2", 10),  # back in 10 days
         (22, 0, "purchase", "c1", 10), (22, 2, "view", "c1", 10),   # same session, not a return
+        (24, 0, "purchase", "e1", 10), (24, 2 / 24, "view", "e2", 10),  # new session after 2 hours: too soon
         (23, 60, "view", "z", 10),                                  # pushes the data end out
     ])
     first = first_purchases(events, window_days=30)
-    assert return_visit_share(events, first, days=7) == pytest.approx(100 / 3)
-    assert return_visit_share(events, first, days=30) == pytest.approx(200 / 3)
+    assert return_visit_share(events, first, days=7) == pytest.approx(25.0)
+    assert return_visit_share(events, first, days=30) == pytest.approx(50.0)
 
 
 def test_clean_events_drops_null_sessions_duplicates_and_unpriced_products():
@@ -199,18 +205,18 @@ def test_export_buyer_activity_uses_a_30_day_window():
     assert "active_d60_pct" not in frame.columns
     row = frame.iloc[0]
     assert row["first_time_buyers"] == 3_496
-    assert row["active_d7_pct"] == pytest.approx(60.96)
-    assert row["active_d30_pct"] == pytest.approx(78.80)
+    assert row["active_d7_pct"] == pytest.approx(44.68)
+    assert row["active_d30_pct"] == pytest.approx(70.57)
 
 
 def test_export_repeat_rates():
     frame = export("repeat_rates")
     assert frame["first_time_buyers"].sum() == 3_496
-    assert frame["returned_buyers"].sum() == 1_423
-    assert pct(1_423, 3_496) == 40.70
+    assert frame["returned_buyers"].sum() == 1_176
+    assert pct(1_176, 3_496) == 33.64
     by_band = frame.set_index("first_purchase_band")["repeat_rate_pct"]
-    assert by_band["over_500"] == pytest.approx(44.58)
-    assert by_band["under_50"] == pytest.approx(37.87)
+    assert by_band["over_500"] == pytest.approx(38.63)
+    assert by_band["under_50"] == pytest.approx(30.56)
 
 
 def test_export_cohorts_have_no_d60_and_flag_the_first_cohort():

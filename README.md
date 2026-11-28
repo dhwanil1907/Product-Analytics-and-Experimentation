@@ -133,22 +133,33 @@ D30 is blank for the last 5 cohorts (2019-10-28 onward); D7 is blank for the las
 
 ### Repeat purchase and return visits
 
-Population: 3,496 first-time buyers whose first purchase was at least 30 days before the end of the data (later buyers are excluded, right-censored). "First-time" means first purchase seen in the data; buyers who purchased before Oct 1 are counted as first-time. A repeat is a purchase in a different session than the first purchase, within 30 days. 1,423 repeat buyers = 40.70%.
+Population: 3,496 first-time buyers whose first purchase was at least 30 days before the end of the data (later buyers are excluded, right-censored). "First-time" means first purchase seen in the data; buyers who purchased before Oct 1 are counted as first-time. A repeat is a purchase in a different session that starts at least 24 hours after the first purchase and within 30 days of it (see "Why a 24-hour minimum" below). 1,176 repeat buyers = 33.64%.
 
 By first-purchase band (one band per buyer: the most expensive item in the first purchase):
 
 | First-purchase band | Buyers | Repeat buyers | Repeat rate |
 |---------------------|--------|---------------|-------------|
-| over_500 | 554 | 247 | 44.58% |
-| 50_to_200 | 1,454 | 595 | 40.92% |
-| 200_to_500 | 886 | 353 | 39.84% |
-| under_50 | 602 | 228 | 37.87% |
+| over_500 | 554 | 214 | 38.63% |
+| 200_to_500 | 886 | 299 | 33.75% |
+| 50_to_200 | 1,454 | 479 | 32.94% |
+| under_50 | 602 | 184 | 30.56% |
 
-Return visits, same 3,496 buyers: share with any event in a different session within N days after the first purchase.
+Return visits, same 3,496 buyers: share with any event in a different session that starts at least 24 hours after the first purchase, within N days of it.
 
 | 7 days | 30 days |
 |--------|---------|
-| 60.96% | 78.80% |
+| 44.68% | 70.57% |
+
+**Why a 24-hour minimum.** The first version of these rates (any new session) looked too high, so `analysis/session_gaps.py` checks how the source splits visits into sessions. Sessions themselves look sane: only 0.59% of gaps inside a session exceed 30 minutes and 0.31% of a user's sessions overlap. But 26.6% of the gaps between a user's consecutive sessions are under 30 minutes, and 20.19% of eligible buyers (706 of 3,496) have another session within an hour of their first purchase. That is the same shopping trip split into several sessions, not a return. Requiring a minimum gap after the first purchase moves the rates like this:
+
+| Minimum gap after first purchase | Return, 7 days | Return, 30 days | Repeat purchase, 30 days |
+|----------------------------------|----------------|-----------------|--------------------------|
+| none | 60.96% | 78.80% | 40.70% |
+| 1 hour | 55.26% | 75.69% | 37.44% |
+| 6 hours | 51.54% | 73.80% | 35.84% |
+| 24 hours (used here) | 44.68% | 70.57% | 33.64% |
+
+Session splitting explains part of the high rates, about 16pp of the 7-day return and 8pp of the 30-day return, but most of the return behavior is real. The 24-hour threshold is a judgement; the table shows the sensitivity. The SQL (`sql/04_retention.sql`) and a separate pandas script give identical numbers.
 
 ### Revenue
 
@@ -204,9 +215,9 @@ Two-proportion Wald intervals from the counts in the tables above, groups treate
 | Cart to purchase, 200_to_500 vs over_500 | +2.44pp | [-0.16, +5.03], p=0.066 | Not distinguishable |
 | View to cart, 50_to_200 (15.47%) vs 200_to_500 (12.57%) | +2.90pp | [+2.36, +3.44] | Real, but bands share users so the interval is too narrow |
 | View to purchase, Sat-Sun vs Tue-Thu | +3.26pp | [+2.84, +3.68] | Large, but CI too narrow (same users on several days) and includes Black Friday |
-| Repeat rate (30d), over_500 vs under_50 | +6.71pp | [+1.04, +12.38], p=0.021 | Real, wide interval |
-| Repeat rate (30d), over_500 vs 50_to_200 | +3.66pp | [-1.19, +8.51], p=0.14 | Not distinguishable |
-| Repeat rate (30d), 50_to_200 vs under_50 | +3.05pp | [-1.58, +7.67], p=0.20 | Not distinguishable |
+| Repeat rate (30d, 24h+), over_500 vs under_50 | +8.06pp | [+2.59, +13.54], p=0.004 | Real, wide interval |
+| Repeat rate (30d, 24h+), over_500 vs 50_to_200 | +5.68pp | [+0.96, +10.40], p=0.017 | Real, wide interval |
+| Repeat rate (30d, 24h+), 50_to_200 vs under_50 | +2.38pp | [-2.02, +6.78], p=0.29 | Not distinguishable |
 
 "Real" means the interval excludes zero for the observed data; it says nothing about cause.
 
@@ -228,7 +239,7 @@ Proposed test (design only, not run; full plan in [docs/experiment_design.md](do
 - Revenue is dominated by one category (electronics, 75.40%).
 - `revenue_per_buyer` excludes non-buyers; `avg_item_price` is per item, not per order.
 - The weekday CI is too narrow because users repeat across days, and Black Friday is not separated out.
-- Return-visit rates (60.96% in 7 days, 78.80% in 30) count any event in a new session; session boundaries are defined by the source, and why they are this high is unverified.
+- Return-visit rates (44.68% in 7 days, 70.57% in 30) count any event in a new session at least 24 hours after the first purchase. The source splits shopping trips into several sessions, so a shorter minimum gap inflates them (60.96% and 78.80% with none). The 24-hour minimum is a judgement and the rates stay high even so.
 - Ids are anonymised, so one person may have several user_ids (unverified).
 - The dedup rule (same user, product, event type, second) may drop genuine double-quantity purchases.
 
@@ -250,6 +261,7 @@ sql/
   06_experiment_baseline.sql  # baseline rate for the proposed test
 analysis/
   sample_size.py        # sample size and duration for a two-arm conversion test
+  session_gaps.py       # how the source splits visits into sessions; sensitivity of return rates
 dashboard/
   app.py                # Streamlit app
   queries.py            # live Postgres queries, falls back to exports

@@ -297,7 +297,7 @@ def get_repeat_rates() -> pd.DataFrame:
                 ON e.user_id = fp.user_id
                 AND e.event_type = 'purchase'
                 AND e.user_session <> fp.first_session
-                AND e.event_time > fp.first_purchase
+                AND e.event_time >= fp.first_purchase + INTERVAL '24 hours'
                 AND e.event_time <= fp.first_purchase + INTERVAL '30 days'
         )
         SELECT
@@ -344,7 +344,7 @@ def get_buyer_activity() -> pd.DataFrame:
             INNER JOIN fct_events e
                 ON e.user_id = b.user_id
                 AND e.user_session <> b.first_session
-                AND e.event_time > b.first_purchase
+                AND e.event_time >= b.first_purchase + INTERVAL '24 hours'
             GROUP BY b.user_id
         )
         SELECT
