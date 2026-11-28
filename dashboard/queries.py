@@ -227,10 +227,7 @@ def get_cohorts() -> pd.DataFrame:
                 ) AS returned_d7,
                 COUNT(DISTINCT user_id) FILTER (
                     WHERE days_since_first BETWEEN 1 AND 30
-                ) AS returned_d30,
-                COUNT(DISTINCT user_id) FILTER (
-                    WHERE days_since_first BETWEEN 1 AND 60
-                ) AS returned_d60
+                ) AS returned_d30
             FROM user_purchases
             GROUP BY cohort_week
         ),
@@ -241,10 +238,9 @@ def get_cohorts() -> pd.DataFrame:
                 cs.cohort_size,
                 COALESCE(cr.returned_d7, 0) AS returned_d7,
                 COALESCE(cr.returned_d30, 0) AS returned_d30,
-                COALESCE(cr.returned_d60, 0) AS returned_d60,
                 (cs.cohort_week + 6 + 7 <= b.max_event_date) AS d7_complete,
                 (cs.cohort_week + 6 + 30 <= b.max_event_date) AS d30_complete,
-                (cs.cohort_week + 6 + 60 <= b.max_event_date) AS d60_complete
+                (cs.cohort_week = MIN(cs.cohort_week) OVER ()) AS left_censored
             FROM cohort_sizes cs
             CROSS JOIN bounds b
             LEFT JOIN cohort_returns cr USING (cohort_week)
@@ -254,13 +250,11 @@ def get_cohorts() -> pd.DataFrame:
             cohort_size,
             returned_d7,
             returned_d30,
-            returned_d60,
             CASE WHEN d7_complete THEN ROUND(100.0 * returned_d7 / cohort_size, 2) END AS d7_rate_pct,
             CASE WHEN d30_complete THEN ROUND(100.0 * returned_d30 / cohort_size, 2) END AS d30_rate_pct,
-            CASE WHEN d60_complete THEN ROUND(100.0 * returned_d60 / cohort_size, 2) END AS d60_rate_pct,
             d7_complete,
             d30_complete,
-            d60_complete
+            left_censored
         FROM flagged
         ORDER BY cohort_week
         """,
@@ -293,7 +287,7 @@ def get_repeat_rates() -> pd.DataFrame:
             INNER JOIN dim_products p ON p.product_id = e.product_id
             CROSS JOIN bounds b
             WHERE u.first_purchase IS NOT NULL
-              AND u.first_purchase <= b.max_event_time - INTERVAL '60 days'
+              AND u.first_purchase <= b.max_event_time - INTERVAL '30 days'
             ORDER BY u.user_id, e.price DESC, e.product_id, e.user_session
         ),
         repeat_buyers AS (
@@ -304,7 +298,7 @@ def get_repeat_rates() -> pd.DataFrame:
                 AND e.event_type = 'purchase'
                 AND e.user_session <> fp.first_session
                 AND e.event_time > fp.first_purchase
-                AND e.event_time <= fp.first_purchase + INTERVAL '60 days'
+                AND e.event_time <= fp.first_purchase + INTERVAL '30 days'
         )
         SELECT
             fp.first_purchase_band,
@@ -339,7 +333,7 @@ def get_buyer_activity() -> pd.DataFrame:
                 AND e.event_time = u.first_purchase
             CROSS JOIN bounds b
             WHERE u.first_purchase IS NOT NULL
-              AND u.first_purchase <= b.max_event_time - INTERVAL '60 days'
+              AND u.first_purchase <= b.max_event_time - INTERVAL '30 days'
             ORDER BY u.user_id, e.price DESC, e.product_id, e.user_session
         ),
         activity AS (
@@ -364,12 +358,7 @@ def get_buyer_activity() -> pd.DataFrame:
                 100.0 * COUNT(*) FILTER (WHERE a.time_to_return <= INTERVAL '30 days')
                 / NULLIF(COUNT(*), 0),
                 2
-            ) AS active_d30_pct,
-            ROUND(
-                100.0 * COUNT(*) FILTER (WHERE a.time_to_return <= INTERVAL '60 days')
-                / NULLIF(COUNT(*), 0),
-                2
-            ) AS active_d60_pct
+            ) AS active_d30_pct
         FROM buyers b
         LEFT JOIN activity a ON a.user_id = b.user_id
         """,

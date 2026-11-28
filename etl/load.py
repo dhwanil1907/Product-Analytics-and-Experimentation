@@ -27,7 +27,7 @@ COLUMNS = [
     "user_session",
 ]
 
-# Session ids in this Kaggle file are short strings, not UUIDs.
+# Session ids are UUID-style strings; stored as text.
 CREATE_RAW_EVENTS = """
 DROP TABLE IF EXISTS raw_events;
 CREATE TABLE raw_events (

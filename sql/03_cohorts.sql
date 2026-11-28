@@ -4,10 +4,13 @@
 -- This is purchase conversion after the first visit day, NOT repeat purchase: the purchase
 -- can be the user's first ever. A window is reported only when every user in the cohort
 -- could be observed for the full N days; otherwise the rate is NULL (right-censored).
+-- The data covers Oct-Nov 2019 only, so a longer window is not reported.
+-- left_censored marks the first cohort: every user active from Oct 1 looks "new" there, so its
+-- size is inflated by returning users whose true first visit was earlier.
 SET TIME ZONE 'UTC';
 
 -- ---------------------------------------------------------------------------
--- Cohort table: size and purchase counts on day 1..7, 1..30, 1..60 after first-seen day
+-- Cohort table: size and purchase counts on day 1..7 and 1..30 after first-seen day
 -- Denominator is all users in the cohort, not just buyers.
 -- ---------------------------------------------------------------------------
 WITH bounds AS (
@@ -37,10 +40,7 @@ cohort_returns AS (
         ) AS returned_d7,
         COUNT(DISTINCT user_id) FILTER (
             WHERE days_since_first BETWEEN 1 AND 30
-        ) AS returned_d30,
-        COUNT(DISTINCT user_id) FILTER (
-            WHERE days_since_first BETWEEN 1 AND 60
-        ) AS returned_d60
+        ) AS returned_d30
     FROM user_purchases
     GROUP BY cohort_week
 ),
@@ -51,10 +51,9 @@ flagged AS (
         cs.cohort_size,
         COALESCE(cr.returned_d7, 0) AS returned_d7,
         COALESCE(cr.returned_d30, 0) AS returned_d30,
-        COALESCE(cr.returned_d60, 0) AS returned_d60,
         (cs.cohort_week + 6 + 7 <= b.max_event_date) AS d7_complete,
         (cs.cohort_week + 6 + 30 <= b.max_event_date) AS d30_complete,
-        (cs.cohort_week + 6 + 60 <= b.max_event_date) AS d60_complete
+        (cs.cohort_week = MIN(cs.cohort_week) OVER ()) AS left_censored
     FROM cohort_sizes cs
     CROSS JOIN bounds b
     LEFT JOIN cohort_returns cr USING (cohort_week)
@@ -64,19 +63,17 @@ SELECT
     cohort_size,
     returned_d7,
     returned_d30,
-    returned_d60,
     CASE WHEN d7_complete THEN ROUND(100.0 * returned_d7 / cohort_size, 2) END AS d7_rate_pct,
     CASE WHEN d30_complete THEN ROUND(100.0 * returned_d30 / cohort_size, 2) END AS d30_rate_pct,
-    CASE WHEN d60_complete THEN ROUND(100.0 * returned_d60 / cohort_size, 2) END AS d60_rate_pct,
     d7_complete,
     d30_complete,
-    d60_complete
+    left_censored
 FROM flagged
 ORDER BY cohort_week;
 
 -- ---------------------------------------------------------------------------
--- Data boundary: cohorts that cannot complete a full 60-day window
--- Compare the cohort's last possible first-seen day + 60 days to the latest event in the dataset.
+-- Data boundary: cohorts that cannot complete a full 30-day window
+-- Compare the cohort's last possible first-seen day + 30 days to the latest event in the dataset.
 -- ---------------------------------------------------------------------------
 WITH bounds AS (
     SELECT MAX(event_time)::date AS max_event_date FROM fct_events
@@ -85,12 +82,12 @@ SELECT
     u.cohort_week,
     COUNT(*) AS cohort_size,
     b.max_event_date,
-    (u.cohort_week + 6 + 60) AS d60_eligible_through,
+    (u.cohort_week + 6 + 30) AS d30_eligible_through,
     CASE
-        WHEN (u.cohort_week + 6 + 60) > b.max_event_date
-            THEN 'incomplete_d60'
-        ELSE 'complete_d60'
-    END AS d60_status
+        WHEN (u.cohort_week + 6 + 30) > b.max_event_date
+            THEN 'incomplete_d30'
+        ELSE 'complete_d30'
+    END AS d30_status
 FROM dim_users u
 CROSS JOIN bounds b
 GROUP BY u.cohort_week, b.max_event_date
