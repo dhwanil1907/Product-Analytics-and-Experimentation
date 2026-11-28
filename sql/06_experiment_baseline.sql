@@ -3,9 +3,12 @@
 -- Dates are computed in UTC.
 --
 -- Unit: a user. Eligible moment: the end of the user's FIRST view-only session
--- (at least one view, no cart, no purchase). Outcome: the user adds to cart in a later
--- session within 7 days of that session's end. Only sessions that ended at least 7 days
--- before the last event in the data are used, so every user has a full 7-day follow-up.
+-- (at least one view, no cart, no purchase). Outcome: the user adds to cart between 1 hour
+-- and 7 days after that session's end. The 1-hour minimum stands for the delay before a nudge
+-- could be delivered: the source splits one shopping trip into several sessions, and a cart add
+-- minutes after the session ended could not be caused by a nudge (without the minimum the
+-- baseline reads 5.61% instead of 4.84%). Only sessions that ended at least 7 days before the
+-- last event in the data are used, so every user has a full 7-day follow-up.
 --
 -- This is an observational baseline (nobody was nudged); it sizes the test, it is not an effect.
 SET TIME ZONE 'UTC';
@@ -43,7 +46,7 @@ converted AS (
     INNER JOIN fct_events e
         ON e.user_id = el.user_id
         AND e.event_type = 'cart'
-        AND e.event_time > el.session_end
+        AND e.event_time >= el.session_end + INTERVAL '1 hour'
         AND e.event_time <= el.session_end + INTERVAL '7 days'
 )
 SELECT

@@ -345,6 +345,6 @@ def test_sql_experiment_baseline_matches_pandas_check(queries):
     with queries._conn() as conn, conn.cursor() as cur:
         cur.execute(sql)
         eligible, converted, rate, per_week = cur.fetchone()
-    assert (eligible, converted) == (46_564, 2_613)
-    assert float(rate) == pytest.approx(5.61)
+    assert (eligible, converted) == (46_564, 2_256)
+    assert float(rate) == pytest.approx(4.84)
     assert float(per_week) == 5_343

@@ -225,7 +225,7 @@ Two-proportion Wald intervals from the counts in the tables above, groups treate
 
 The biggest drop is view to cart: 80.2% of viewers never add to cart (100 - 19.80). Cart to purchase is highest in the 50_to_200 band (52.90%) and lowest in under_50 (44.90%), but it does not fall steadily with price. Nothing here shows why (price, category mix, or product type), and observational data cannot show that a nudge or discount would work.
 
-Proposed test (design only, not run; full plan in [docs/experiment_design.md](docs/experiment_design.md)): randomize a re-engagement nudge for users whose first view-only session ended without a cart. Primary metric: add to cart within 7 days. The observed baseline is 5.61% (2,613 of 46,564 eligible users). Detecting a +10% relative lift (5.61% to 6.17%) at 80% power and alpha 0.05 needs 27,649 users per arm (55,298 in total); the 1% sample enrols about 5,343 eligible users a week, so it is too small to run the test itself.
+Proposed test (design only, not run; full plan in [docs/experiment_design.md](docs/experiment_design.md)): randomize a re-engagement nudge for users whose first view-only session ended without a cart. The nudge is sent 1 hour after the session ends. Primary metric: add to cart between 1 hour and 7 days after the session ends. The observed baseline is 4.84% (2,256 of 46,564 eligible users). Detecting a +10% relative lift (4.84% to 5.32%) at 80% power and alpha 0.05 needs 32,324 users per arm (64,648 in total); the 1% sample enrols about 5,343 eligible users a week, so it is too small to run the test itself.
 
 ## Limitations
 
