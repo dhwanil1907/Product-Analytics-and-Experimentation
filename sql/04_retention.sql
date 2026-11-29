@@ -12,7 +12,7 @@
 --     starts at least 24 hours after it. Extra purchase rows inside the first session are the
 --     same order, not a repeat. The 24-hour minimum exists because the source splits one
 --     shopping trip into several sessions: about 20% of buyers have another session within an
---     hour of their first purchase (investigated on this sample; see README).
+--     hour of their first purchase (investigated on this sample; see docs/results.md).
 --   * Each buyer gets one band: the band of the most expensive item bought at first purchase
 --     (ties broken by product_id), so buyers are not double-counted across bands.
 SET TIME ZONE 'UTC';

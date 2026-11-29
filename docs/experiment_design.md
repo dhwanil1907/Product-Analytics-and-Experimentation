@@ -6,7 +6,7 @@
 
 Does a re-engagement nudge raise the share of browsing-only users who add to cart within 7 days?
 
-Why this lever: the funnel's biggest drop is view to cart (80.2% of viewers never add to cart, see README).
+Why this lever: the funnel's biggest drop is view to cart (80.2% of viewers never add to cart, see [results.md](results.md)).
 
 ## Design
 
@@ -31,7 +31,7 @@ From `sql/06_experiment_baseline.sql` on the 1% user sample (Oct-Nov 2019), UTC.
 
 The SQL result matches an independent pandas computation from `data/events.csv` exactly.
 
-**Why the 1-hour minimum.** The source splits one shopping trip into several sessions (see README, "Why a 24-hour minimum"), so cart adds that begin minutes after a session ends are mostly the same visit continuing, and a nudge could not cause them. Baseline by minimum delay: none 5.61%, 1 hour 4.84%, 6 hours 4.30%, 24 hours 3.51%. The 1-hour delay is a judgement: it is the nudge delivery time this design assumes, and a longer delay would lower the baseline and raise the sample size.
+**Why the 1-hour minimum.** The source splits one shopping trip into several sessions (see [results.md](results.md), "Why a 24-hour minimum"), so cart adds that begin minutes after a session ends are mostly the same visit continuing, and a nudge could not cause them. Baseline by minimum delay: none 5.61%, 1 hour 4.84%, 6 hours 4.30%, 24 hours 3.51%. The 1-hour delay is a judgement: it is the nudge delivery time this design assumes, and a longer delay would lower the baseline and raise the sample size.
 
 ## Sample size
 

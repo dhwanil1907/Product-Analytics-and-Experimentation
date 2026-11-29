@@ -1,6 +1,6 @@
 # Findings summary
 
-One page. Every number is in the README tables and is checked by `tests/test_metrics.py`. This is observational analysis of a 1% user sample (REES46 multi-category store, Oct-Nov 2019: 52,715 users, 6,885 buyers, $4.74M revenue). It shows what happened, not why.
+One page. Every number is in the tables in [results.md](results.md) and is checked by `tests/test_metrics.py`. This is observational analysis of a 1% user sample (REES46 multi-category store, Oct-Nov 2019: 52,715 users, 6,885 buyers, $4.74M revenue). It shows what happened, not why.
 
 ## What the data shows
 
